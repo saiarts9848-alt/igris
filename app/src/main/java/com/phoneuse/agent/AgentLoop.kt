@@ -12,6 +12,7 @@ import com.phoneuse.model.Citation
 import com.phoneuse.model.InputItem
 import com.phoneuse.model.ModelClient
 import com.phoneuse.model.ModelException
+import com.phoneuse.model.ModelStatusObserver
 import com.phoneuse.model.ModelTurn
 import com.phoneuse.model.StreamedLaunch
 import com.phoneuse.model.LaunchObserver
@@ -729,8 +730,9 @@ class AgentLoop(
         input: List<InputItem>, planner: LookupPlanner?, offerLookup: Boolean, watch: ScreenWatch?, launchApp: (suspend (StreamedLaunch) -> Unit)?,
     ): ModelTurn? = coroutineScope {
         val events = Channel<Any>(Channel.UNLIMITED)
-        val observer = if (launchApp == null) kotlin.coroutines.EmptyCoroutineContext else
-            LaunchObserver { events.trySend(it) }
+        val statusObserver = ModelStatusObserver { events.trySend(AgentEvent.Log(it)) }
+        val observer = if (launchApp == null) statusObserver else
+            statusObserver + LaunchObserver { events.trySend(it) }
         val streamed = AtomicBoolean(false)
         val changed = AtomicBoolean(false)
         val watching = AtomicBoolean(watch != null)
@@ -827,9 +829,13 @@ class AgentLoop(
         onSearch: (WebSearchCall) -> Unit,
         onRetry: () -> Unit,
     ): ModelTurn = try {
-        ModelRetry.call(onRetry, random) {
-            planner?.next() ?: model.next(runInstructions, input,
-                if (offerLookup) tools + LookupPlanner.spec else tools, onTextDelta, onSearch)
+        val currentTools = if (offerLookup) tools + LookupPlanner.spec else tools
+        if (planner == null && model is FallbackModelClient) {
+            model.nextWithRetry(runInstructions, input, currentTools, onTextDelta, onSearch, onRetry, random)
+        } else {
+            ModelRetry.call(onRetry, random) {
+                planner?.next() ?: model.next(runInstructions, input, currentTools, onTextDelta, onSearch)
+            }
         }
     } catch (e: ModelException) {
         val status = e.status

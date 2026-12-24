@@ -1,7 +1,9 @@
 package com.phoneuse.ui.settings
 
 import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -29,6 +31,7 @@ import com.phoneuse.ui.theme.BodyText
 import com.phoneuse.ui.theme.PuDialog
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.pu
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 
@@ -213,6 +216,7 @@ private fun ManageProvider(
                 Section(tr("API key", "API 키"))
                 if (replacing) ApiKeyStep(mode, settings, http, onSaved = { replacing = false; ModelCatalogs.forget(mode); onChanged() })
                 else Group { NavRow(PuIcons.Lock, tr("Change key", "키 바꾸기"), s.detail, onClick = { replacing = true }, first = true, mono = true) }
+                if (mode == AuthMode.GEMINI) GeminiBackupKeysSection(settings)
             }
         }
 
@@ -225,7 +229,10 @@ private fun ManageProvider(
             }
             SettingRow(PuIcons.Trash, removeLabel, color = c.danger, onClick = { confirmRemove = true })
         }
-        if (mode == AuthMode.GEMINI) Note(tr("Gemini Live uses this key too.", "Gemini Live도 이 키를 써요."))
+        if (mode == AuthMode.GEMINI) Note(tr(
+            "Gemini Live uses the primary key. On HTTP 429 or quota errors, runs rotate through backup keys and then fall back to your next connected API provider.",
+            "Gemini Live는 기본 키를 써요. 429 또는 할당량 오류 시 백업 키로 먼저 전환하고, 모두 제한되면 연결된 다른 API 제공자로 자동 전환해요.",
+        ))
     }
 
     if (confirmRemove) {
@@ -249,6 +256,101 @@ private fun ManageProvider(
                 if (active) tr("This is the default AI; another connected AI takes over, if there is one. The sign-in or key is deleted from this phone.", "지금 기본 AI예요. 다른 연결된 AI가 있으면 그 AI가 기본이 돼요. 로그인이나 키는 이 폰에서 지워져요.")
                 else tr("The sign-in or key is deleted from this phone.", "로그인이나 키는 이 폰에서 지워져요."),
             )
+        }
+    }
+}
+
+@Composable
+private fun GeminiBackupKeysSection(settings: SettingsStore) {
+    val c = pu
+    val scope = rememberCoroutineScope()
+    val savedRaw by settings.geminiBackupKeys.collectAsState("")
+    val savedList = remember(savedRaw) { ModelProviders.parseApiKeys(savedRaw) }
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+    var shown by remember { mutableStateOf(false) }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    val summary = if (savedList.isEmpty()) {
+        tr("None saved — add backup keys to rotate on 429", "저장된 백업 키 없음 — 429 시 전환할 키를 추가할 수 있어요")
+    } else {
+        val masked = savedList.joinToString(", ") { maskKey(it) }
+        tr("${savedList.size} saved ($masked)", "${savedList.size}개 저장됨 ($masked)")
+    }
+
+    Section(tr("Backup API keys", "백업 API 키"))
+    if (!editing) {
+        Group {
+            NavRow(PuIcons.Lock, tr("Backup Gemini keys", "백업 Gemini 키"), summary, onClick = {
+                draft = savedRaw
+                shown = false
+                error = null
+                editing = true
+            }, first = true, mono = savedList.isNotEmpty())
+        }
+    } else {
+        Card {
+            CardTitle(tr("Comma-separated backup keys", "쉼표로 구분한 백업 키"))
+            SmallBody(tr(
+                "Add Gemini API keys from different Google Cloud projects, separated by commas. They are encrypted with Android Keystore (SecretBox) and never logged.",
+                "다른 Google Cloud 프로젝트의 Gemini API 키를 쉼표로 구분해 넣어 주세요. Android Keystore(SecretBox)에 암호화해 저장하며 로그에 남기지 않아요.",
+            ))
+            FieldBox(
+                value = draft,
+                onChange = { draft = it; error = null },
+                placeholder = "AIza…, AIza…",
+                label = tr("Backup Gemini API keys", "백업 Gemini API 키"),
+                secret = !shown,
+                singleLine = false,
+                minHeight = 64.dp,
+                enabled = !saving,
+            )
+            error?.let { SmallBody(it, c.danger) }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+                ChipButton(if (shown) tr("Hide", "숨기기") else tr("Show", "보기"), { shown = !shown }, enabled = !saving)
+                if (savedList.isNotEmpty()) {
+                    ChipButton(tr("Clear", "지우기"), {
+                        saving = true
+                        error = null
+                        scope.launch {
+                            try {
+                                settings.setGeminiBackupKeys("")
+                                draft = ""
+                                editing = false
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    }, kind = ChipKind.DANGER, enabled = !saving)
+                }
+                ChipButton(tr("Cancel", "취소"), {
+                    draft = ""
+                    shown = false
+                    error = null
+                    editing = false
+                }, enabled = !saving)
+                ChipButton(if (saving) tr("Saving…", "저장 중…") else tr("Save", "저장"), {
+                    saving = true
+                    error = null
+                    val expected = ModelProviders.parseApiKeys(draft)
+                    scope.launch {
+                        try {
+                            settings.setGeminiBackupKeys(draft)
+                            val readBack = ModelProviders.parseApiKeys(settings.geminiBackupKeys.first())
+                            if (readBack != expected) {
+                                error = tr("Could not read back the saved backup keys. Try again.", "저장한 백업 키를 다시 읽지 못했어요. 다시 시도해 주세요.")
+                                return@launch
+                            }
+                            draft = ""
+                            shown = false
+                            editing = false
+                        } finally {
+                            saving = false
+                        }
+                    }
+                }, kind = ChipKind.PRIMARY, enabled = !saving)
+            }
         }
     }
 }

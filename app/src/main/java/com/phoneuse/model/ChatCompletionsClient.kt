@@ -44,6 +44,10 @@ class ChatCompletionsClient(
     private val http: OkHttpClient,
     /** The conversation's `x-opencode-session`; null = not an OpenCode gateway, or no id to send. */
     private val session: String? = OpenCodeGateway.sessionId(endpoint.baseUrl, options.promptCacheKey),
+    /** Optional backup keys rotated on HTTP 429 / quota errors (after [rawApiKey]). */
+    backupApiKeys: List<String> = emptyList(),
+    /** Called with `(1-based next key number, total keys)` when rotating keys; never receives raw keys. */
+    private val onKeySwitch: ((nextKey: Int, totalKeys: Int) -> String)? = null,
 ) : ModelClient {
 
     /** [baseUrl] ends with a slash; `chat/completions` and `models` are relative to it. */
@@ -52,7 +56,12 @@ class ChatCompletionsClient(
     // A key pasted from a web page or PDF can carry spaces, line breaks or zero-width
     // characters inside it; trim() at save time leaves those, and the header then holds
     // a key no server accepts (#45). No real key contains whitespace, so drop it all.
-    private val apiKey: String = cleanKey(rawApiKey)
+    private val apiKeys: List<String> = (listOf(rawApiKey) + backupApiKeys)
+        .map(::cleanKey)
+        .filter { it.isNotBlank() }
+        .distinct()
+        .ifEmpty { listOf("") }
+    private val activeKeyIndex = AtomicInteger(0)
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -71,10 +80,27 @@ class ChatCompletionsClient(
     ): ModelTurn {
         var effort = options.effort.takeIf { effortKey() !in noEffort }
         var usage = endpoint.baseUrl !in noStreamOptions
+        val triedKeys = HashSet<Int>()
         while (true) {
+            val keyIdx = activeKeyIndex.get().coerceIn(0, apiKeys.lastIndex)
+            triedKeys += keyIdx
             try {
-                return send(body(instructions, input, tools, effort, usage), onTextDelta)
+                return send(body(instructions, input, tools, effort, usage), apiKeys[keyIdx], onTextDelta)
             } catch (e: ModelException) {
+                // Rotate to the next configured backup key immediately on HTTP 429 or quota exhaustion.
+                if (apiKeys.size > 1 && triedKeys.size < apiKeys.size && e.isRateLimitOrQuota) {
+                    val nextIdx = (1 until apiKeys.size)
+                        .map { (keyIdx + it) % apiKeys.size }
+                        .first { it !in triedKeys }
+                    activeKeyIndex.set(nextIdx)
+                    val note = onKeySwitch?.invoke(nextIdx + 1, apiKeys.size)
+                        ?: tr(
+                            "Rate limit hit — switching to backup API key ${nextIdx + 1}/${apiKeys.size}",
+                            "속도 제한 — 백업 API 키(${nextIdx + 1}/${apiKeys.size})로 전환해요",
+                        )
+                    currentCoroutineContext()[ModelStatusObserver]?.accept?.invoke(note)
+                    continue
+                }
                 // Some models take no reasoning_effort, and some servers no stream_options (CLOVA Studio, or SambaNova
                 // refusing what it does not know): drop what the refusal names for the rest of the session, try again.
                 if (e.status != 400) throw e
@@ -203,7 +229,7 @@ class ChatCompletionsClient(
             message.contains("unsupported thinking", ignoreCase = true)
         )
 
-    private suspend fun send(body: String, onTextDelta: (String) -> Unit): ModelTurn {
+    private suspend fun send(body: String, apiKey: String, onTextDelta: (String) -> Unit): ModelTurn {
         val request = Request.Builder()
             .url(endpoint.baseUrl + "chat/completions")
             .apply {
@@ -216,18 +242,21 @@ class ChatCompletionsClient(
         try {
             return withContext(Dispatchers.IO) { cancellable(request, onTextDelta) }
         } catch (e: ModelException) {
-            if (e.status == 401 || e.status == 403) throw ModelException(e.status, keyRefused(e.status, e.message))
+            if (e.status == 401 || e.status == 403) throw ModelException(e.status, keyRefused(e.status, e.message, apiKey))
             throw e
         }
     }
 
     /**
      * The key message with the provider's own reason, so a rejected key and a missing one read differently (#45).
-     * The key itself is masked out of the reason, and a request that carried no key says so.
+     * Every configured key is masked out of the reason, and a request that carried no key says so.
      */
-    private fun keyRefused(status: Int, reason: String?): String {
-        val key = apiKey.trim()
-        val said = reason?.let { if (key.length >= 4) it.replace(key, "***") else it }?.trim().orEmpty()
+    private fun keyRefused(status: Int, reason: String?, sentKey: String): String {
+        val key = sentKey.trim()
+        var said = reason?.trim().orEmpty()
+        for (secret in apiKeys) {
+            if (secret.length >= 4) said = said.replace(secret, "***")
+        }
         val head = if (key.isEmpty()) "HTTP $status, " + tr("no API key was sent", "API 키를 보내지 않았어요") else "HTTP $status"
         return endpoint.unauthorizedMessage + " (" + head + (if (said.isNotEmpty()) ": $said" else "") + ")"
     }

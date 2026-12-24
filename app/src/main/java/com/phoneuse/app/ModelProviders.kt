@@ -12,7 +12,18 @@ object ModelProviders {
     const val KEY_CLAUDE = "claude_api_key"
     const val KEY_XAI = "xai_api_key"
     const val KEY_GEMINI = "gemini_api_key"
+    const val KEY_GEMINI_BACKUPS = "gemini_backup_api_keys"
     const val KEY_COMPATIBLE = "compatible_api_key"
+
+    /**
+     * Splits a comma-, semicolon-, or newline-separated list of API keys, cleaning whitespace and
+     * zero-width characters, dropping blanks, and deduplicating in order.
+     */
+    fun parseApiKeys(raw: String): List<String> = raw
+        .split(',', ';', '\n', '\r')
+        .map { ChatCompletionsClient.cleanKey(it) }
+        .filter { it.isNotBlank() }
+        .distinct()
 
     /** Fallbacks until the user picks from the provider's own list. */
     const val GROK_DEFAULT = "grok-4"

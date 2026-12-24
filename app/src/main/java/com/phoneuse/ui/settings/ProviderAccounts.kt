@@ -275,6 +275,7 @@ suspend fun removeCredential(settings: SettingsStore, http: OkHttpClient, creden
             is StoredCredential.Key -> {
                 if (settings.authMode.first() == credential.mode) AppGraph.runner.stop()
                 settings.setProviderKey(credential.mode, "")
+                if (credential.mode == AuthMode.GEMINI) settings.setGeminiBackupKeys("")
                 ModelCatalogs.forget(credential.mode)
                 moveDefaultOff(settings, credential.mode)
                 true

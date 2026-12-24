@@ -1,6 +1,16 @@
 package com.phoneuse.model
 
 import kotlinx.serialization.json.JsonObject
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+
+/**
+ * Optional observer carried in the coroutine context so model clients can emit brief status notes
+ * (such as rotating to a backup API key or falling back to another provider) into the run log.
+ */
+class ModelStatusObserver(val accept: (String) -> Unit) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<ModelStatusObserver>
+}
 
 sealed interface InputItem {
     /** A user message; [images] are sent as image parts after the text (attached photos). */
@@ -83,9 +93,19 @@ class ModelException(
     val retryable: Boolean = true,
     val failure: ModelFailure? = null,
 ) : Exception(message) {
+    /** True on HTTP 429 or a quota-exhausted error response. */
+    val isRateLimitOrQuota: Boolean
+        get() = status == 429 || code in QUOTA_CODES ||
+            message.orEmpty().let { m ->
+                QUOTA_CODES.any { m.contains(it) } ||
+                    QUOTA_MARKERS.any { m.contains(it, ignoreCase = true) }
+            }
+
     companion object {
         /** The ChatGPT plan's usage limit ([code]); the chat offers "Manage usage" on a reply that failed with it. */
         const val PLAN_USAGE_LIMIT = "subscription_sharing_usage_limit_exceeded"
+        private val QUOTA_CODES = setOf("usage_limit_reached", "usage_not_included", "insufficient_quota")
+        private val QUOTA_MARKERS = listOf("usage limit", "RESOURCE_EXHAUSTED", "quota exceeded", "exceeded your current quota")
     }
 }
 

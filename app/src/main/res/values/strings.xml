@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name" translatable="false">OpenPhoneUse</string>
+    <string name="app_name" translatable="false">Igris</string>
     <string name="accessibility_service_description">OpenPhoneUse is an AI assistant that reads the screen and taps and types in apps only to do the tasks you ask for. While it works on a task, the screen content of that task is sent to the AI provider you connected. You can stop it at any time, and it asks before paying, and before sending or deleting anything you did not ask for.</string>
 </resources>

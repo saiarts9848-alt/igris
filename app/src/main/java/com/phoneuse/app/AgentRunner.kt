@@ -10,6 +10,7 @@ import android.util.Log
 import android.widget.Toast
 import com.phoneuse.agent.AgentEvent
 import com.phoneuse.agent.AgentLoop
+import com.phoneuse.agent.FallbackModelClient
 import com.phoneuse.agent.ToolExecutor
 import com.phoneuse.agent.AgentPrompt
 import com.phoneuse.agent.RoutineAccess
@@ -487,7 +488,29 @@ class AgentRunner(
                 personalization, policy.inject, policy.offerRemember, webSearch,
                 AgentPrompt.instructions(vision.format, images),
             )
-            val model = backend.client(options.copy(useSocket = true), http)
+            val primaryClient = backend.client(options.copy(useSocket = true), http)
+            val fallbackBackends = settings.fallbackBackends(backend)
+            val model = if (fallbackBackends.isEmpty()) {
+                primaryClient
+            } else {
+                FallbackModelClient(
+                    listOf(FallbackModelClient.Candidate(backend.displayName, primaryClient)) +
+                        fallbackBackends.map { fb ->
+                            FallbackModelClient.Candidate(
+                                fb.displayName,
+                                fb.client(
+                                    options.copy(
+                                        model = fb.selection.main,
+                                        fast = options.fast && ModelProviders.supportsFast(fb.mode),
+                                        webSearch = webSearch && ModelProviders.supportsWebSearch(fb.mode),
+                                        useSocket = false,
+                                    ),
+                                    http,
+                                ),
+                            )
+                        },
+                )
+            }
             // The fast helper (delegate): the provider's light model at low effort, unless the run already uses it
             // (a provider without a light model has no helper).
             val light = backend.lightModel
@@ -516,7 +539,7 @@ class AgentRunner(
                 },
             )
             val plansOn = backend is ModelBackend.OpenAi && options.fast && source == Source.APP && !suggested
-            if (plansOn) (model as? com.phoneuse.model.OpenAiResponsesClient)?.standby = socketStandby
+            if (plansOn) (primaryClient as? com.phoneuse.model.OpenAiResponsesClient)?.standby = socketStandby
             val loop = AgentLoop(
                 model,
                 ToolExecutor(

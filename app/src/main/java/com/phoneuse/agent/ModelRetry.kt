@@ -51,6 +51,9 @@ internal object ModelRetry {
         return maxOf(jittered, e.retryAfterMs ?: 0L).coerceAtMost(MAX_WAIT_MS)
     }
 
+    /** True on HTTP 429 or a quota-exhausted error that warrants key rotation or provider fallback. */
+    fun isRateLimitOrQuota(e: ModelException): Boolean = e.isRateLimitOrQuota
+
     /** Calls [block], retrying as above; [onRetry] runs before each wait. Throws the last [ModelException]. */
     suspend fun <T> call(onRetry: () -> Unit = {}, random: Random = Random.Default, block: suspend () -> T): T {
         var attempt = 0
@@ -58,6 +61,43 @@ internal object ModelRetry {
             try {
                 return block()
             } catch (e: ModelException) {
+                if (!shouldRetry(e, attempt)) throw e
+                onRetry()
+                delay(delayMs(e, attempt, random))
+                attempt++
+            }
+        }
+    }
+
+    /**
+     * Runs [block] over candidates `0 until candidateCount`, starting at [startIndex].
+     * On HTTP 429 or quota failure, immediately advances to the next candidate when one exists, calling
+     * [onSwitch] with `(fromIndex, toIndex, error)` and [onRetry] so any partial output is reset.
+     * Transient errors or a 429 on the final candidate use the normal backoff retry loop.
+     */
+    suspend fun <T> callWithFallback(
+        candidateCount: Int,
+        startIndex: Int = 0,
+        onRetry: () -> Unit = {},
+        onSwitch: (fromIndex: Int, toIndex: Int, error: ModelException) -> Unit = { _, _, _ -> },
+        random: Random = Random.Default,
+        block: suspend (index: Int) -> T,
+    ): T {
+        require(candidateCount > 0) { "candidateCount must be positive" }
+        var index = startIndex.coerceIn(0, candidateCount - 1)
+        var attempt = 0
+        while (true) {
+            try {
+                return block(index)
+            } catch (e: ModelException) {
+                if (index + 1 < candidateCount && isRateLimitOrQuota(e)) {
+                    val from = index
+                    index++
+                    attempt = 0
+                    onSwitch(from, index, e)
+                    onRetry()
+                    continue
+                }
                 if (!shouldRetry(e, attempt)) throw e
                 onRetry()
                 delay(delayMs(e, attempt, random))

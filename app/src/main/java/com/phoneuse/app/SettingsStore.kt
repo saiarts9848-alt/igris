@@ -74,12 +74,16 @@ class SettingsStore internal constructor(
     /** Capture provider and model together before any network, account or connector work suspends. */
     internal suspend fun modelSelection(): ModelSelection {
         val prefs = store.data.first()
-        val mode = modeOf(prefs)
-        return ModelSelection(
-            mode, ModelProviders.chosenModel(prefs, mode), ModelProviders.lightModel(prefs, mode),
-            if (mode == AuthMode.COMPATIBLE) prefs[COMPATIBLE_BASE_URL].orEmpty() else "",
-        )
+        return selectionOf(prefs, modeOf(prefs))
     }
+
+    internal suspend fun modelSelectionFor(mode: AuthMode): ModelSelection =
+        selectionOf(store.data.first(), mode)
+
+    private fun selectionOf(prefs: Preferences, mode: AuthMode): ModelSelection = ModelSelection(
+        mode, ModelProviders.chosenModel(prefs, mode), ModelProviders.lightModel(prefs, mode),
+        if (mode == AuthMode.COMPATIBLE) prefs[COMPATIBLE_BASE_URL].orEmpty() else "",
+    )
 
     /** Fast mode (OpenAI's priority tier, see [ModelProviders.supportsFast]); on until the user turns it off. */
     val fastMode: Flow<Boolean> = store.data.map { it[FAST_MODE] ?: DEFAULT_FAST_MODE }
@@ -91,6 +95,24 @@ class SettingsStore internal constructor(
     fun providerKey(mode: AuthMode): Flow<String> {
         val name = ModelProviders.secretName(mode) ?: return flowOf("")
         return if (name == KEY_API) apiKey else store.data.map { prefs -> prefs[secretKey(name)]?.let { openSecret(it) } ?: "" }
+    }
+
+    /** Comma-separated backup Gemini API keys (encrypted in SecretBox); empty when none are saved. */
+    val geminiBackupKeys: Flow<String> = store.data.map { prefs ->
+        prefs[secretKey(ModelProviders.KEY_GEMINI_BACKUPS)]?.let { openSecret(it) } ?: ""
+    }
+
+    /** Saves comma-separated backup Gemini API keys into SecretBox (cleaned and deduplicated); blank deletes them. */
+    suspend fun setGeminiBackupKeys(raw: String) {
+        val normalized = ModelProviders.parseApiKeys(raw).joinToString(",")
+        writeSecret(ModelProviders.KEY_GEMINI_BACKUPS, normalized.ifEmpty { null })
+    }
+
+    /** All configured Gemini API keys in rotation order: primary first, then backups (deduplicated). */
+    suspend fun geminiKeys(): List<String> {
+        val primary = providerKey(AuthMode.GEMINI).first()
+        val backups = geminiBackupKeys.first()
+        return (ModelProviders.parseApiKeys(primary) + ModelProviders.parseApiKeys(backups)).distinct()
     }
 
     /** [AuthMode.COMPATIBLE]'s server, a base URL ending with a slash; empty until one is saved. */

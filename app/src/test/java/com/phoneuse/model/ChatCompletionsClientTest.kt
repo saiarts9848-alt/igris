@@ -74,6 +74,49 @@ class ChatCompletionsClientTest {
         assertEquals("Bearer sk-or-v1-abcdefghi", server.takeRequest().getHeader("Authorization"))
     }
 
+    @Test fun rotatesAcrossBackupKeysOn429EmitsStatusWithoutRawKeysAndRemembersActiveKey() = runBlocking {
+        val k1 = "AIza-secret-key-one"
+        val k2 = "AIza-secret-key-two"
+        val k3 = "AIza-secret-key-three"
+        val notes = mutableListOf<String>()
+        val rotating = ChatCompletionsClient(
+            endpoint(), k1, ModelOptions("gemini-test", fast = false, effort = "low"), http,
+            backupApiKeys = listOf(k2, k3),
+            onKeySwitch = { next, total -> "Rate limit on Gemini — switching to backup key $next/$total" },
+        )
+        server.enqueue(MockResponse().setResponseCode(429).setBody("""{"error":{"message":"RESOURCE_EXHAUSTED"}}"""))
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"ok-2"},"finish_reason":"stop"}]}"""))
+        server.enqueue(sse("""{"choices":[{"delta":{"content":"ok-3"},"finish_reason":"stop"}]}"""))
+
+        kotlinx.coroutines.withContext(ModelStatusObserver { notes += it }) {
+            assertEquals("ok-2", rotating.next("sys", listOf(InputItem.UserText("hi")), emptyList()).text)
+            assertEquals("ok-3", rotating.next("sys", listOf(InputItem.UserText("again")), emptyList()).text)
+        }
+        assertEquals("Bearer $k1", server.takeRequest().getHeader("Authorization"))
+        assertEquals("Bearer $k2", server.takeRequest().getHeader("Authorization"))
+        assertEquals("Bearer $k2", server.takeRequest().getHeader("Authorization"))
+        assertEquals(listOf("Rate limit on Gemini — switching to backup key 2/3"), notes)
+        assertFalse(notes.single().contains(k1) || notes.single().contains(k2) || notes.single().contains(k3))
+    }
+
+    @Test fun unauthorizedErrorMasksPrimaryAndBackupKeys() = runBlocking {
+        val k1 = "AIza-primary-12345"
+        val k2 = "AIza-backup-67890"
+        val rotating = ChatCompletionsClient(
+            endpoint(), k1, ModelOptions("gemini-test", fast = false, effort = "low"), http,
+            backupApiKeys = listOf(k2),
+        )
+        server.enqueue(MockResponse().setResponseCode(401).setBody("""{"error":{"message":"bad key $k1 and $k2"}}"""))
+        try {
+            rotating.next("sys", listOf(InputItem.UserText("hi")), emptyList())
+            fail("expected ModelException")
+        } catch (e: ModelException) {
+            assertEquals(401, e.status)
+            assertFalse(e.message!!.contains(k1))
+            assertFalse(e.message!!.contains(k2))
+        }
+    }
+
     @Test fun sendsChatCompletionsShapeWithKeyInHeaderOnly() = runBlocking {
         server.enqueue(sse("""{"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}"""))
         client().next("be helpful", listOf(InputItem.UserText("hello")), listOf(tool)) {}

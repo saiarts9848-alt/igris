@@ -2,6 +2,7 @@ package com.phoneuse.app
 
 import com.phoneuse.auth.ApiKeyAuth
 import com.phoneuse.auth.SettingsPlanStore
+import com.phoneuse.i18n.tr
 import com.phoneuse.model.ChatCompletionsClient
 import com.phoneuse.model.ClaudeClient
 import com.phoneuse.model.ModelAuth
@@ -21,6 +22,18 @@ sealed interface ModelBackend {
     val selection: ModelSelection
     val mode: AuthMode get() = selection.mode
 
+    /** Short human-readable provider label used in fallback status notes (e.g. Gemini, Groq, OpenRouter). */
+    val displayName: String
+        get() = when (mode) {
+            AuthMode.CHATGPT -> "ChatGPT"
+            AuthMode.API_KEY -> "OpenAI API"
+            AuthMode.CLAUDE -> "Claude"
+            AuthMode.GROK -> "Grok"
+            AuthMode.GEMINI -> "Gemini"
+            AuthMode.COMPATIBLE -> CompatibleEndpoints.PRESETS.firstOrNull { it.baseUrl == selection.baseUrl }?.name
+                ?: CompatibleEndpoints.displayHost(selection.baseUrl)
+        }
+
     /** A client for [options]. */
     fun client(options: ModelOptions, http: OkHttpClient): ModelClient
 
@@ -39,11 +52,39 @@ sealed interface ModelBackend {
             ClaudeClient(ClaudeClient.sdkClient(apiKey), options.copy(fast = false))
     }
 
-    class Chat(override val selection: ModelSelection, private val endpoint: ChatCompletionsClient.Endpoint, private val apiKey: String) : ModelBackend {
-        override fun client(options: ModelOptions, http: OkHttpClient): ModelClient =
-            ChatCompletionsClient(endpoint, apiKey, options.copy(fast = false, webSearch = false), http)
+    class Chat(
+        override val selection: ModelSelection,
+        private val endpoint: ChatCompletionsClient.Endpoint,
+        private val apiKey: String,
+        private val backupKeys: List<String> = emptyList(),
+    ) : ModelBackend {
+        override fun client(options: ModelOptions, http: OkHttpClient): ModelClient {
+            val provider = displayName
+            return ChatCompletionsClient(
+                endpoint, apiKey, options.copy(fast = false, webSearch = false), http,
+                backupApiKeys = backupKeys,
+                onKeySwitch = { nextKey, totalKeys ->
+                    tr(
+                        "Rate limit on $provider — switching to backup key $nextKey/$totalKeys",
+                        "$provider 속도 제한 — 백업 키($nextKey/$totalKeys)로 전환해요",
+                    )
+                },
+            )
+        }
     }
 }
+
+/**
+ * Fallback priority for API-key providers when the primary provider hits HTTP 429 or quota exhaustion.
+ * OpenAI-compatible servers (such as OpenRouter or Groq) come first so users can fall back to free/fast tiers.
+ */
+internal val FALLBACK_PROVIDER_ORDER: List<AuthMode> = listOf(
+    AuthMode.COMPATIBLE,
+    AuthMode.GROK,
+    AuthMode.CLAUDE,
+    AuthMode.API_KEY,
+    AuthMode.GEMINI,
+)
 
 /**
  * The provider and sign-in these settings choose, or null when it has nothing configured (signed out, no key).
@@ -51,16 +92,54 @@ sealed interface ModelBackend {
  */
 internal suspend fun SettingsStore.chosenBackend(planAuth: ModelAuth): ModelBackend? {
     val selected = modelSelection()
-    val mode = selected.mode
+    return backendFor(selected.mode, planAuth, requireCompatibleKey = false)
+}
+
+/**
+ * Additional configured API-key providers (in [FALLBACK_PROVIDER_ORDER]) to try when [primary] exhausts
+ * its keys or hits HTTP 429 / quota limits. Only providers with a saved key are included.
+ */
+internal suspend fun SettingsStore.fallbackBackends(primary: ModelBackend): List<ModelBackend> =
+    FALLBACK_PROVIDER_ORDER
+        .filter { it != primary.mode }
+        .mapNotNull { mode -> backendFor(mode, planAuth = null, requireCompatibleKey = true) }
+
+private suspend fun SettingsStore.backendFor(
+    mode: AuthMode,
+    planAuth: ModelAuth?,
+    requireCompatibleKey: Boolean,
+): ModelBackend? {
+    val selected = modelSelectionFor(mode)
     return when (mode) {
-        AuthMode.CHATGPT -> if (SettingsPlanStore(this).load() != null) ModelBackend.OpenAi(selected, planAuth) else null
-        AuthMode.API_KEY -> apiKey.first().takeIf { it.isNotBlank() }?.let { ModelBackend.OpenAi(selected, ApiKeyAuth(it)) }
-        AuthMode.CLAUDE -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { ModelBackend.Claude(it, selected) }
-        AuthMode.GROK, AuthMode.GEMINI -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { key ->
+        AuthMode.CHATGPT -> {
+            if (planAuth == null || SettingsPlanStore(this).load() == null) null
+            else ModelBackend.OpenAi(selected, planAuth)
+        }
+        AuthMode.API_KEY -> apiKey.first().takeIf { it.isNotBlank() }?.let {
+            ModelBackend.OpenAi(selected, ApiKeyAuth(it))
+        }
+        AuthMode.CLAUDE -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let {
+            ModelBackend.Claude(it, selected)
+        }
+        AuthMode.GROK -> providerKey(mode).first().takeIf { it.isNotBlank() }?.let { key ->
             ModelBackend.Chat(selected, ModelProviders.endpoint(mode)!!, key)
         }
-        AuthMode.COMPATIBLE -> compatibleCredentials().takeIf { (base, _) ->
-            base.isNotBlank() && base == selected.baseUrl && selected.main.isNotBlank()
-        }?.let { (base, key) -> ModelBackend.Chat(selected, ModelProviders.compatibleEndpoint(base), key) }
+        AuthMode.GEMINI -> {
+            val keys = geminiKeys()
+            keys.firstOrNull()?.let { first ->
+                ModelBackend.Chat(
+                    selected,
+                    ModelProviders.endpoint(mode)!!,
+                    first,
+                    backupKeys = keys.drop(1),
+                )
+            }
+        }
+        AuthMode.COMPATIBLE -> compatibleCredentials().takeIf { (base, key) ->
+            base.isNotBlank() && base == selected.baseUrl && selected.main.isNotBlank() &&
+                (!requireCompatibleKey || key.isNotBlank())
+        }?.let { (base, key) ->
+            ModelBackend.Chat(selected, ModelProviders.compatibleEndpoint(base), key)
+        }
     }
 }
