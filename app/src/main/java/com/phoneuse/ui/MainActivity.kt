@@ -423,7 +423,7 @@ private fun AppRoot(
     val connectorsSummary = (listOfNotNull("Google".takeIf { connectorGoogle?.connected == true }) + connectorServers.filter { it.enabled }.map { it.name })
         .takeIf { it.isNotEmpty() }?.joinToString(" · ", postfix = tr(" connected", " 연결됨")).orEmpty()
 
-    val model by settings.model.collectAsState(SettingsStore.DEFAULT_MODEL)
+    val model by settings.model.collectAsState(ModelProviders.GEMINI_DEFAULT)
     val fast by settings.fastMode.collectAsState(SettingsStore.DEFAULT_FAST_MODE)
     val authMode by settings.authMode.collectAsState(null)
     // The chosen provider's own model list, now and then: storing its newest default is how "자동" follows releases.
@@ -545,7 +545,7 @@ private fun AppRoot(
                 onOpenMemory = { openMemory(Screen.CHAT) },
                 layout = layout,
                 paneState = chatPaneState,
-                onSkydive = { scope.launch { SkydiveRuntime.openOrSetUp(context) } },
+                onSkydive = null,
                 geminiLive = geminiLive,
                 voiceAutoSend = voiceAutoSend,
                 setup = setupState.value,

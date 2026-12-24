@@ -160,7 +160,7 @@ fun Composer(
     }
 }
 
-/** The dark Skydive pill at the end of an empty composer. */
+/** The dark Gemini Live pill at the end of an empty composer. */
 @Composable
 private fun SkydivePill(onClick: () -> Unit) {
     val c = pu
@@ -169,13 +169,13 @@ private fun SkydivePill(onClick: () -> Unit) {
             .height(48.dp)
             .clip(CircleShape)
             .background(c.primary)
-            .clickable(role = Role.Button, onClickLabel = tr("Open Skydive", "Skydive 열기"), onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = tr("Open Gemini Live", "Gemini Live 열기"), onClick = onClick)
             .padding(start = 12.dp, end = 16.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(PuIcons.Scan, null, tint = c.onPrimary, modifier = Modifier.size(19.dp))
-        Text("Skydive", fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = c.onPrimary)
+        Icon(PuIcons.Mic, null, tint = c.onPrimary, modifier = Modifier.size(19.dp))
+        Text("Live", fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold, color = c.onPrimary)
     }
 }
 

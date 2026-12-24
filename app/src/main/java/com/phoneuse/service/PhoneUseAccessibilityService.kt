@@ -13,7 +13,9 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import com.phoneuse.BuildConfig
+import com.phoneuse.app.AppGraph
 import com.phoneuse.overlay.AgentPhase
+import com.phoneuse.overlay.FloatingVoiceButton
 import com.phoneuse.overlay.OverlayManager
 import com.phoneuse.overlay.OverlayUserGate
 import com.phoneuse.risk.RiskCategory
@@ -21,11 +23,13 @@ import com.phoneuse.routine.RoutineDeviceWatcher
 import com.phoneuse.screen.TreeCompressor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.File
@@ -44,6 +48,10 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     var overlay: OverlayManager? = null
         private set
 
+    /** Always-on floating voice orb shown over any app while Accessibility is on and no run overlay is active. */
+    private var floatingButton: FloatingVoiceButton? = null
+    private var floatingJob: Job? = null
+
     /** The controller shared by everything in the process; it routes gestures/screenshots through [overlay]. */
     val controller = AccessibilityDeviceController(this)
 
@@ -52,6 +60,7 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         instance = this
         _connected.value = true
         rebuildOverlay()
+        startFloatingButton()
         debugReceiver?.let { runCatching { unregisterReceiver(it) } }
         debugReceiver = null
         if (BuildConfig.DEBUG) registerDebugReceiver()
@@ -59,6 +68,23 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         routineWatcher = RoutineDeviceWatcher(this).also { it.start() }
         refreshIgnoredWindows()
         connections.incrementAndGet()
+    }
+
+    private fun startFloatingButton() {
+        floatingJob?.cancel()
+        floatingButton?.destroy()
+        val button = FloatingVoiceButton(this)
+        floatingButton = button
+        floatingJob = scope.launch {
+            runCatching {
+                combine(AppGraph.settings.floatingButton, AppGraph.runner.running) { enabled, running ->
+                    enabled && !running
+                }.collect { show -> button.setVisible(show) }
+            }.onFailure { e ->
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                Log.w(TAG, "floating button observer failed: ${e.javaClass.simpleName}")
+            }
+        }
     }
 
     /**
@@ -151,6 +177,10 @@ class PhoneUseAccessibilityService : AccessibilityService() {
     }
 
     private fun clear() {
+        floatingJob?.cancel()
+        floatingJob = null
+        floatingButton?.destroy()
+        floatingButton = null
         overlay?.destroy()
         overlay = null
         controller.overlay = null

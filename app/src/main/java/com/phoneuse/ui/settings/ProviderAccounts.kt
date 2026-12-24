@@ -64,7 +64,7 @@ enum class ProviderCompany(val modes: List<AuthMode>) {
 
     /** "OpenAI (ChatGPT)": the company, with the product people know it by. */
     val title: String get() = when (this) {
-        OPENAI -> "OpenAI (ChatGPT)"
+        OPENAI -> "OpenAI (API key)"
         ANTHROPIC -> "Anthropic (Claude)"
         GOOGLE -> "Google (Gemini)"
         XAI -> "xAI (Grok)"
@@ -72,7 +72,7 @@ enum class ProviderCompany(val modes: List<AuthMode>) {
     }
 
     val blurb: String get() = when (this) {
-        OPENAI -> tr("GPT models, with your ChatGPT plan or an API key.", "GPT 모델. ChatGPT 요금제나 API 키로 써요.")
+        OPENAI -> tr("GPT models, with an OpenAI API key.", "GPT 모델. OpenAI API 키로 써요.")
         ANTHROPIC -> tr("Claude models, with an API key.", "Claude 모델. API 키로 써요.")
         GOOGLE -> tr("Gemini models, with an API key.", "Gemini 모델. API 키로 써요.")
         XAI -> tr("Grok models, with an API key.", "Grok 모델. API 키로 써요.")

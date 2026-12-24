@@ -152,12 +152,13 @@ internal fun ConnectFlow(
             Note(tr("Connect as many as you like and switch between them from the model menu. Keys stay encrypted on this phone.", "여러 AI를 연결해 두고 모델 메뉴에서 바꿔 쓸 수 있어요. 키는 이 폰 안에 암호화해서 저장해요."))
             Group(Modifier.padding(top = 4.dp)) {
                 ProviderCompany.entries.forEachIndexed { i, company ->
-                    val ready = company.modes.filter { m -> providers.firstOrNull { it.mode == m }?.let { it.connected && !it.needsPlanConsent } == true }
+                    val visibleModes = company.modes.filter { it != AuthMode.CHATGPT }
+                    val ready = visibleModes.filter { m -> providers.firstOrNull { it.mode == m }?.let { it.connected && !it.needsPlanConsent } == true }
                     NameDivider(i == 0)
                     NameRow(
                         company.title, company.blurb,
                         onClick = {
-                            val only = company.modes.singleOrNull()
+                            val only = visibleModes.singleOrNull()
                             go(
                                 when {
                                     only == null -> Step.Company(company)
@@ -175,7 +176,7 @@ internal fun ConnectFlow(
         is Step.Company -> chrome(step.company.title, back) {
             Note(step.company.blurb)
             Group(Modifier.padding(top = 4.dp)) {
-                step.company.modes.forEachIndexed { i, mode ->
+                step.company.modes.filter { it != AuthMode.CHATGPT }.forEachIndexed { i, mode ->
                     val p = providers.firstOrNull { it.mode == mode }
                     val ready = p?.connected == true && !p.needsPlanConsent
                     NameDivider(i == 0)

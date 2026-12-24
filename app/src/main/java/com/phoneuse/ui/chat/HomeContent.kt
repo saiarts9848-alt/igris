@@ -70,7 +70,7 @@ fun HomeContent(
                     Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 4.dp),
                     fontSize = 13.sp, lineHeight = 18.sp, fontWeight = FontWeight.SemiBold, color = pu.textSub,
                 )
-                if (setup.account) SetupRow(PuIcons.Spark, tr("Connect your AI account", "AI 계정 연결하기"), tr("ChatGPT or an API key", "ChatGPT 또는 API 키"), onSetupAccount)
+                if (setup.account) SetupRow(PuIcons.Spark, tr("Connect your AI account", "AI 계정 연결하기"), tr("Gemini API key or another provider", "Gemini API 키 또는 다른 제공자"), onSetupAccount)
                 if (setup.account && setup.accessibility) PanelDivider(start = 68.dp)
                 if (setup.accessibility) SetupRow(PuIcons.Hand, tr("Let me use the screen", "화면 조작 허용하기"), tr("Turn on the accessibility service", "접근성 서비스를 켜 주세요"), onSetupAccessibility)
                 Spacer(Modifier.height(6.dp))

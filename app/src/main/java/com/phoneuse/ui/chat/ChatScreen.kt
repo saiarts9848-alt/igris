@@ -168,6 +168,7 @@ fun ChatScreen(
     val scope = rememberCoroutineScope()
     val store = remember { AttachmentStore(context) }
     var attachOpen by paneState::attachOpen
+    var liveDialogOpen by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
     val latestInput by rememberUpdatedState(input)
@@ -351,7 +352,7 @@ fun ChatScreen(
                     onAttach = { attachOpen = !attachOpen },
                     hasAttachments = pending.isNotEmpty(),
                     onHearing = { hearing = it },
-                    onSkydive = onSkydive?.takeIf { !runningHere && card == null },
+                    onSkydive = if (geminiLive && !runningHere && card == null) ({ liveDialogOpen = true }) else null,
                     voiceAutoSend = voiceAutoSend && !runningHere && card == null,
                     onVoiceSend = { spoken ->
                         val existing = latestInput.text
@@ -364,6 +365,7 @@ fun ChatScreen(
             }
         }
     }
+    if (liveDialogOpen && geminiLive) com.phoneuse.live.LiveDialog { liveDialogOpen = false }
 }
 
 /** Height of the floating top bar, under the status bar. */

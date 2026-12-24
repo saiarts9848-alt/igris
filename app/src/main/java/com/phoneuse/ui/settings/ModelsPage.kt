@@ -86,7 +86,7 @@ internal fun ModelsPage(
         Spacer(Modifier.size(10.dp))
         Group {
             NavRow(PuIcons.Plus, tr("Connect an AI", "AI 연결하기"), null, onClick = onConnect, first = true, anchor = "model.add",
-                sub = tr("ChatGPT, Claude, Gemini, Grok or your own server", "ChatGPT, Claude, Gemini, Grok, 직접 쓰는 서버"))
+                sub = tr("Gemini, Claude, Grok, OpenAI API or your own server", "Gemini, Claude, Grok, OpenAI API, 직접 쓰는 서버"))
         }
         Note(tr("Change the model of a chat from the model name at the top of the chat.", "채팅 모델은 채팅 위쪽의 모델 이름을 눌러 바꿀 수 있어요."))
 

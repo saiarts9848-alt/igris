@@ -221,6 +221,9 @@ class SettingsStore internal constructor(
     /** Settings "음성": automatically send the voice prompt as soon as speech recognition finishes; on by default. */
     val voiceAutoSend: Flow<Boolean> = store.data.map { it[VOICE_AUTO_SEND] ?: true }
 
+    /** Settings "폰 조작": keep the floating voice button visible whenever Accessibility is on; on by default. */
+    val floatingButton: Flow<Boolean> = store.data.map { it[FLOATING_BUTTON] ?: true }
+
     /** Settings "답 소리 내어 읽기": replies are read aloud when a run ends; off by default. */
     val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: false }
 
@@ -412,6 +415,10 @@ class SettingsStore internal constructor(
         store.edit { it[VOICE_AUTO_SEND] = v }
     }
 
+    suspend fun setFloatingButton(v: Boolean) {
+        store.edit { it[FLOATING_BUTTON] = v }
+    }
+
     suspend fun setReadAloud(v: Boolean) {
         store.edit { it[READ_ALOUD] = v }
     }
@@ -510,6 +517,7 @@ class SettingsStore internal constructor(
         private val VOICE_LANG = stringPreferencesKey("voice_language")
         private val DICTATION_WAIT_SECONDS = intPreferencesKey("dictation_wait_seconds")
         private val VOICE_AUTO_SEND = booleanPreferencesKey("voice_auto_send")
+        private val FLOATING_BUTTON = booleanPreferencesKey("floating_voice_button")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val GEMINI_LIVE = booleanPreferencesKey("experimental_gemini_live")
 
