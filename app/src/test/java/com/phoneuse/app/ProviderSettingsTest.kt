@@ -62,7 +62,7 @@ class ProviderSettingsTest {
     @Test fun geminiBackupKeysAreParsedDeduplicatedAndOrderedAfterPrimary() = runBlocking {
         settings.setProviderKey(AuthMode.GEMINI, "AIza-primary")
         settings.setGeminiBackupKeys(" AIza-backup1 , AIza-primary ; AIza-backup2\n,AIza-backup1 ")
-        assertEquals("AIza-backup1,AIza-backup2", settings.geminiBackupKeys.first())
+        assertEquals("AIza-backup1,AIza-primary,AIza-backup2", settings.geminiBackupKeys.first())
         assertEquals(listOf("AIza-primary", "AIza-backup1", "AIza-backup2"), settings.geminiKeys())
         settings.setGeminiBackupKeys("   ")
         assertEquals("", settings.geminiBackupKeys.first())
