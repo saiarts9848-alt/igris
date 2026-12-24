@@ -68,7 +68,7 @@ internal fun PersonalPage(settings: SettingsStore, memory: MemorySettings, onBac
 @Composable
 internal fun PhoneControlPage(settings: SettingsStore, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
-    val confirmSend by settings.confirmSend.collectAsState(true)
+    val confirmSend by settings.confirmSend.collectAsState(false)
     val assistAction by settings.assistAction.collectAsState(SettingsStore.DEFAULT_ASSIST_ACTION)
     val speed by settings.controlSpeed.collectAsState(ControlSpeed.NORMAL)
     var choice by remember { mutableStateOf<Choice?>(null) }
@@ -137,6 +137,7 @@ internal fun VoicePage(settings: SettingsStore, onBack: () -> Unit, modifier: Mo
     val scope = rememberCoroutineScope()
     val voice by settings.voiceLanguage.collectAsState(SettingsStore.DEFAULT_VOICE_LANGUAGE)
     val dictationWait by settings.dictationWaitSeconds.collectAsState(SettingsStore.DEFAULT_DICTATION_WAIT_SECONDS)
+    val voiceAutoSend by settings.voiceAutoSend.collectAsState(true)
     val readAloud by settings.readAloud.collectAsState(false)
     var choice by remember { mutableStateOf<Choice?>(null) }
     SettingsPage(tr("Voice", "음성"), onBack, modifier) {
@@ -144,6 +145,7 @@ internal fun VoicePage(settings: SettingsStore, onBack: () -> Unit, modifier: Mo
         Group {
             NavRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE }, first = true, anchor = "voice.language")
             NavRow(PuIcons.Clock, tr("Dictation wait time", "받아쓰기 대기 시간"), label(DICTATION_WAIT_LABELS, dictationWait), onClick = { choice = Choice.DICTATION_WAIT }, anchor = "voice.wait")
+            SwitchRow(PuIcons.Plane, tr("Auto-send voice prompts", "음성 요청 자동 전송"), tr("Sends what you said as soon as speech recognition finishes", "음성 인식이 끝나면 바로 전송해요"), voiceAutoSend, anchor = "voice.autoSend") { v -> scope.launch { settings.setVoiceAutoSend(v) } }
         }
         Section(tr("It speaks", "읽어 주기"))
         Group {

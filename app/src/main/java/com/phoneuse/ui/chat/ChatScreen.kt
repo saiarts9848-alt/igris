@@ -135,7 +135,9 @@ fun ChatScreen(
     onSetupAccount: () -> Unit = {},
     onSetupAccessibility: () -> Unit = {},
     /** Settings "Gemini Live (실험)": only then does the ⋯ menu offer Gemini Live. */
-    geminiLive: Boolean = false,
+    geminiLive: Boolean = true,
+    /** Settings "Voice › Auto-send voice prompts": send recognised speech without tapping Send. */
+    voiceAutoSend: Boolean = true,
 ) {
     // A tab bar below has already consumed its own height.
     val bottomInsets = WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
@@ -201,10 +203,9 @@ fun ChatScreen(
         }
     }
 
-    fun submit() {
-        val t = input.text
-        if (t.isBlank() && pending.isEmpty()) return
-        when {
+    fun submitText(t: String): Boolean {
+        if (t.isBlank() && pending.isEmpty()) return false
+        return when {
             vm.send(t) -> {
                 onInput(TextFieldValue(""))
                 attachOpen = false
@@ -216,18 +217,35 @@ fun ChatScreen(
                     repeat(3) { withFrameNanos {} }
                     if (latestInput.text == t) onInput(TextFieldValue(""))
                 }
+                true
             }
-            pending.isNotEmpty() && (running || card != null) ->
+            pending.isNotEmpty() && (running || card != null) -> {
                 Toast.makeText(context, tr("You can send photos and files when the current task finishes", "사진과 파일은 지금 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
-            runningHere -> Toast.makeText(context, tr("Your instruction is still here. Try Send again when the task finishes.", "지시가 입력창에 남아 있어요. 작업이 끝나면 다시 보내 주세요."), Toast.LENGTH_SHORT).show()
-            // A session left open in the bubble gives way to a new message here.
-            SkydiveRuntime.chat.running.value -> scope.launch {
-                SkydiveRuntime.chat.stopAndWait()
-                vm.running.first { !it }
-                if (vm.send(t)) onInput(TextFieldValue(""))
+                false
             }
-            running -> Toast.makeText(context, tr("You can send when the current task finishes", "지금 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
+            runningHere -> {
+                Toast.makeText(context, tr("Your instruction is still here. Try Send again when the task finishes.", "지시가 입력창에 남아 있어요. 작업이 끝나면 다시 보내 주세요."), Toast.LENGTH_SHORT).show()
+                false
+            }
+            // A session left open in the bubble gives way to a new message here.
+            SkydiveRuntime.chat.running.value -> {
+                scope.launch {
+                    SkydiveRuntime.chat.stopAndWait()
+                    vm.running.first { !it }
+                    if (vm.send(t)) onInput(TextFieldValue(""))
+                }
+                true
+            }
+            running -> {
+                Toast.makeText(context, tr("You can send when the current task finishes", "지금 작업이 끝나면 보낼 수 있어요"), Toast.LENGTH_SHORT).show()
+                false
+            }
+            else -> false
         }
+    }
+
+    fun submit() {
+        submitText(input.text)
     }
 
     var hearing by remember { mutableStateOf<VoiceState?>(null) }
@@ -334,6 +352,14 @@ fun ChatScreen(
                     hasAttachments = pending.isNotEmpty(),
                     onHearing = { hearing = it },
                     onSkydive = onSkydive?.takeIf { !runningHere && card == null },
+                    voiceAutoSend = voiceAutoSend && !runningHere && card == null,
+                    onVoiceSend = { spoken ->
+                        val existing = latestInput.text
+                        val combined = if (existing.isBlank()) spoken.trim() else "$existing ${spoken.trim()}".trim()
+                        if (combined.isNotEmpty() && !submitText(combined)) {
+                            onAppendSpeech(spoken)
+                        }
+                    },
                 )
             }
         }

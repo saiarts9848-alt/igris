@@ -28,6 +28,7 @@ object ModelProviders {
     /** Fallbacks until the user picks from the provider's own list. */
     const val GROK_DEFAULT = "grok-4"
     const val GEMINI_DEFAULT = "gemini-flash-latest"
+    val GEMINI_PRESETS = listOf("gemini-2.5-flash-lite", GEMINI_DEFAULT)
 
     const val XAI_BASE_URL = "https://api.x.ai/v1/"
     const val GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
@@ -116,7 +117,8 @@ object ModelProviders {
     fun presets(mode: AuthMode): List<String> = when (mode) {
         AuthMode.CHATGPT, AuthMode.API_KEY -> MODEL_PRESETS
         AuthMode.CLAUDE -> ClaudeClient.MODELS
-        AuthMode.GROK, AuthMode.GEMINI, AuthMode.COMPATIBLE -> emptyList()
+        AuthMode.GEMINI -> GEMINI_PRESETS
+        AuthMode.GROK, AuthMode.COMPATIBLE -> emptyList()
     }
 
     /** Fast mode is OpenAI's priority tier: the ChatGPT plan and an API key can ask for it, other providers have none. */

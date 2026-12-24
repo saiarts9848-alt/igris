@@ -83,10 +83,12 @@ fun Composer(
     hasAttachments: Boolean = false,
     onHearing: (VoiceState?) -> Unit = {},
     onSkydive: (() -> Unit)? = null,
+    voiceAutoSend: Boolean = false,
+    onVoiceSend: (String) -> Unit = onAppendSpeech,
 ) {
     val c = pu
     // One draft for the one conversation: dictation keeps going when the hidden topic underneath changes.
-    val voice = rememberDraftVoiceInput(onAppendSpeech, enabled = showMic)
+    val voice = rememberDraftVoiceInput(onAppendSpeech, enabled = showMic, autoSend = voiceAutoSend, onSpeechComplete = onVoiceSend)
     val listening = voice.state.active
     // The agent on the screen listens along.
     val hearing by rememberUpdatedState(onHearing)

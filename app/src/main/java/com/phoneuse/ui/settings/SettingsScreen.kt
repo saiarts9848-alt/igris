@@ -67,7 +67,7 @@ import okhttp3.OkHttpClient
 
 /** Who the app talks to the model as. */
 data class AccountInfo(
-    val mode: AuthMode = AuthMode.CHATGPT,
+    val mode: AuthMode = AuthMode.GEMINI,
     val chatGptSignedIn: Boolean = false,
     val email: String? = null,
     val hasApiKey: Boolean = false,

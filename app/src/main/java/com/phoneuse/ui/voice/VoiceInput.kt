@@ -219,10 +219,24 @@ fun rememberVoiceInput(
     return remember(recognizer) { VoiceInput(recognizer, state, begin, { latestEnd() }, cancelPending) }
 }
 
-/** Chat dictation commits one segment on completion or when the input goes offscreen. */
+/**
+ * Chat dictation commits one segment on completion or when the input goes offscreen.
+ * When [autoSend] is true, completed speech goes straight to [onSpeechComplete] and ends at the
+ * recognizer's own end-of-speech pause so hands-free prompts send without tapping Send.
+ */
 @Composable
-fun rememberDraftVoiceInput(onAppendSpeech: (String) -> Unit, enabled: Boolean = true): VoiceInput {
-    val voice = rememberVoiceInput(onText = onAppendSpeech, onInterrupted = onAppendSpeech, canStart = { enabled })
+fun rememberDraftVoiceInput(
+    onAppendSpeech: (String) -> Unit,
+    enabled: Boolean = true,
+    autoSend: Boolean = false,
+    onSpeechComplete: (String) -> Unit = onAppendSpeech,
+): VoiceInput {
+    val voice = rememberVoiceInput(
+        onText = if (autoSend) onSpeechComplete else onAppendSpeech,
+        onInterrupted = onAppendSpeech,
+        canStart = { enabled },
+        sendsWithoutTap = autoSend,
+    )
     // Preserve recognised words before the activity saves its draft, including on rotation.
     InterruptOnPause(voice)
     return voice

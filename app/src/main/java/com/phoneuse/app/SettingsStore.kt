@@ -61,7 +61,7 @@ class SettingsStore internal constructor(
     constructor(context: Context, secrets: SecretBox = KeystoreSecretBox()) : this(context.applicationContext.dataStore, secrets)
 
     val authMode: Flow<AuthMode> = store.data.map { prefs ->
-        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: AuthMode.CHATGPT
+        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: AuthMode.GEMINI
     }
 
     val apiKey: Flow<String> = store.data
@@ -197,7 +197,7 @@ class SettingsStore internal constructor(
      * Settings "메시지 보내기 전 확인": SEND (messages, mail, posts) and CHANGE (alarm, wallpaper) ask first; on by
      * default. MONEY, SECURITY and DELETE always ask, and send_sms always asks, whatever this says.
      */
-    val confirmSend: Flow<Boolean> = store.data.map { it[CONFIRM_SEND] ?: true }
+    val confirmSend: Flow<Boolean> = store.data.map { it[CONFIRM_SEND] ?: false }
 
     val assistAction: Flow<AssistAction> = store.data.map { prefs -> enumOf(prefs[ASSIST_ACTION], DEFAULT_ASSIST_ACTION) }
     val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.NORMAL) }
@@ -218,11 +218,14 @@ class SettingsStore internal constructor(
         prefs[DICTATION_WAIT_SECONDS]?.takeIf { it in DICTATION_WAIT_OPTIONS } ?: DEFAULT_DICTATION_WAIT_SECONDS
     }
 
+    /** Settings "음성": automatically send the voice prompt as soon as speech recognition finishes; on by default. */
+    val voiceAutoSend: Flow<Boolean> = store.data.map { it[VOICE_AUTO_SEND] ?: true }
+
     /** Settings "답 소리 내어 읽기": replies are read aloud when a run ends; off by default. */
     val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: false }
 
-    /** Settings "고급 › 실험 기능 › Gemini Live (실험)": shows Gemini Live in the chat's ⋯ menu; off by default. */
-    val geminiLive: Flow<Boolean> = store.data.map { it[GEMINI_LIVE] ?: false }
+    /** Settings "고급 › 실험 기능 › Gemini Live (실험)": shows Gemini Live in the chat's ⋯ menu; on by default. */
+    val geminiLive: Flow<Boolean> = store.data.map { it[GEMINI_LIVE] ?: true }
 
     val notificationsAsked: Flow<Boolean> = store.data.map { it[NOTIF_ASKED] ?: false }
 
@@ -336,7 +339,7 @@ class SettingsStore internal constructor(
     }
 
     private fun modeOf(prefs: Preferences): AuthMode =
-        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: AuthMode.CHATGPT
+        prefs[AUTH_MODE]?.let { s -> AuthMode.entries.firstOrNull { it.name == s } } ?: AuthMode.GEMINI
 
     suspend fun setFastMode(v: Boolean) {
         store.edit { it[FAST_MODE] = v }
@@ -403,6 +406,10 @@ class SettingsStore internal constructor(
     suspend fun setDictationWaitSeconds(seconds: Int) {
         require(seconds in DICTATION_WAIT_OPTIONS)
         store.edit { it[DICTATION_WAIT_SECONDS] = seconds }
+    }
+
+    suspend fun setVoiceAutoSend(v: Boolean) {
+        store.edit { it[VOICE_AUTO_SEND] = v }
     }
 
     suspend fun setReadAloud(v: Boolean) {
@@ -502,6 +509,7 @@ class SettingsStore internal constructor(
         private val FONT_SIZE = stringPreferencesKey("font_size")
         private val VOICE_LANG = stringPreferencesKey("voice_language")
         private val DICTATION_WAIT_SECONDS = intPreferencesKey("dictation_wait_seconds")
+        private val VOICE_AUTO_SEND = booleanPreferencesKey("voice_auto_send")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val GEMINI_LIVE = booleanPreferencesKey("experimental_gemini_live")
 

@@ -1439,7 +1439,28 @@ class ToolExecutor(
                     lines += "$n. $tool: CANCELLED by user"
                     break
                 }
-                lines += "$n. $tool: $result"
+                val clickedAt = clickFallback
+                val baseline = actedOn ?: working
+                var stepResult = result
+                if (clickedAt != null) {
+                    // An app may report an accessibility click as done and do nothing: settle, check once more,
+                    // and touch the same spot for real once. Confirmed taps never set clickFallback.
+                    val firstCheck = refresh(afterTool = tool, baseline = baseline)
+                    if (ScreenJournal.exactPrint(firstCheck) == ScreenJournal.exactPrint(baseline)) {
+                        val secondCheck = refresh(baseline = baseline)
+                        if (ScreenJournal.exactPrint(secondCheck) == ScreenJournal.exactPrint(baseline) &&
+                            steering?.pending() != true && device.tap(clickedAt.first, clickedAt.second)
+                        ) {
+                            actedOn = secondCheck
+                            stepResult = "$result (touch fallback)"
+                        } else {
+                            actedOn = secondCheck
+                        }
+                    } else {
+                        actedOn = firstCheck
+                    }
+                }
+                lines += "$n. $tool: $stepResult"
                 sent++
                 context.recordFact(ActionFact.Batch(sent, actions.size, null, readable = false))
                 // Keep the destination pinned across intermediate taps. URI handlers are
@@ -1913,7 +1934,7 @@ class ToolExecutor(
             "get_screen", "screenshot", "wait", "open_route", "run_route", ModelPlans.UI, SwipePlan.NAME, FormPlan.NAME,
         )
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
-        const val TARGET_WAIT_MS = 3000L
+        const val TARGET_WAIT_MS = 5000L
         const val TARGET_POLL_MS = 150L
 
         /**

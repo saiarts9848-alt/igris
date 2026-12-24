@@ -17,7 +17,7 @@ import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
 /** Every model provider in the order the AI models page lists them. */
-val PROVIDER_ORDER = listOf(AuthMode.CHATGPT, AuthMode.CLAUDE, AuthMode.GEMINI, AuthMode.API_KEY, AuthMode.GROK, AuthMode.COMPATIBLE)
+val PROVIDER_ORDER = listOf(AuthMode.GEMINI, AuthMode.CHATGPT, AuthMode.CLAUDE, AuthMode.API_KEY, AuthMode.GROK, AuthMode.COMPATIBLE)
 
 /** What one provider has on this phone: a sign-in, a key or a server, and the model it would use. */
 data class ProviderState(
@@ -56,9 +56,9 @@ fun providerBlurb(mode: AuthMode): String = when (mode) {
  * groups what is shown: every [AuthMode] keeps its own id, sign-in or key and model, so nothing saved moves.
  */
 enum class ProviderCompany(val modes: List<AuthMode>) {
+    GOOGLE(listOf(AuthMode.GEMINI)),
     OPENAI(listOf(AuthMode.CHATGPT, AuthMode.API_KEY)),
     ANTHROPIC(listOf(AuthMode.CLAUDE)),
-    GOOGLE(listOf(AuthMode.GEMINI)),
     XAI(listOf(AuthMode.GROK)),
     SERVER(listOf(AuthMode.COMPATIBLE));
 

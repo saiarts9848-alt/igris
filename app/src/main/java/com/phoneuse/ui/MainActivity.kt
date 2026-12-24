@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewTreeObserver
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -438,7 +439,17 @@ private fun AppRoot(
         }
     }
     val webSearch by settings.webSearch.collectAsState(true)
-    val geminiLive by settings.geminiLive.collectAsState(false)
+    val geminiLive by settings.geminiLive.collectAsState(true)
+    val voiceAutoSend by settings.voiceAutoSend.collectAsState(true)
+    val runningAny by AppGraph.runner.running.collectAsState()
+    val hostActivity = context as? ComponentActivity
+    LaunchedEffect(runningAny, hostActivity) {
+        if (runningAny) hostActivity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        else hostActivity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+    DisposableEffect(hostActivity) {
+        onDispose { hostActivity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    }
     val memoryOn by settings.memoryEnabled.collectAsState(true)
     val autoRemember by settings.autoRemember.collectAsState(true)
     val personalization by settings.personalization.collectAsState(Personalization())
@@ -536,6 +547,7 @@ private fun AppRoot(
                 paneState = chatPaneState,
                 onSkydive = { scope.launch { SkydiveRuntime.openOrSetUp(context) } },
                 geminiLive = geminiLive,
+                voiceAutoSend = voiceAutoSend,
                 setup = setupState.value,
                 onSetupAccount = { screen = Screen.SETTINGS },
                 onSetupAccessibility = { Permissions.open(context, PermissionKey.ACCESSIBILITY) },
