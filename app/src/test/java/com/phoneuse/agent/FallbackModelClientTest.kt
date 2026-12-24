@@ -9,12 +9,25 @@ import com.phoneuse.model.ModelTurn
 import com.phoneuse.model.ToolSpec
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
+import org.junit.Before
 import org.junit.Test
 
 class FallbackModelClientTest {
+    private var wasKorean = false
+
+    @Before fun setUp() {
+        wasKorean = Lang.korean
+        Lang.korean = false
+    }
+
+    @After fun tearDown() {
+        Lang.korean = wasKorean
+    }
+
     private class ScriptedClient(private vararg val actions: () -> ModelTurn) : ModelClient {
         var calls = 0
         override suspend fun next(
@@ -29,36 +42,30 @@ class FallbackModelClientTest {
     }
 
     @Test fun switchesImmediatelyOn429EmitsStatusNoteAndRemembersFallback() = runBlocking {
-        val before = Lang.korean
-        Lang.korean = false
-        try {
-            val gemini = ScriptedClient({ throw ModelException(429, "RESOURCE_EXHAUSTED") })
-            val groq = ScriptedClient(
-                { ModelTurn("from-groq-1", emptyList(), null) },
-                { ModelTurn("from-groq-2", emptyList(), null) },
-            )
-            val fallback = FallbackModelClient(
-                listOf(
-                    FallbackModelClient.Candidate("Gemini", gemini),
-                    FallbackModelClient.Candidate("Groq", groq),
-                ),
-            )
-            val notes = mutableListOf<String>()
-            var resets = 0
-            withContext(ModelStatusObserver { notes += it }) {
-                val first = fallback.nextWithRetry("sys", emptyList(), emptyList(), {}, {}, { resets++ }, kotlin.random.Random(0))
-                assertEquals("from-groq-1", first.text)
-                val second = fallback.nextWithRetry("sys", emptyList(), emptyList(), {}, {}, { resets++ }, kotlin.random.Random(0))
-                assertEquals("from-groq-2", second.text)
-            }
-            assertEquals(1, gemini.calls)
-            assertEquals(2, groq.calls)
-            assertEquals(1, resets)
-            assertEquals("Groq", fallback.activeName)
-            assertEquals(listOf("Rate limit on Gemini — switching to Groq"), notes)
-        } finally {
-            Lang.korean = before
+        val gemini = ScriptedClient({ throw ModelException(429, "RESOURCE_EXHAUSTED") })
+        val groq = ScriptedClient(
+            { ModelTurn("from-groq-1", emptyList(), null) },
+            { ModelTurn("from-groq-2", emptyList(), null) },
+        )
+        val fallback = FallbackModelClient(
+            listOf(
+                FallbackModelClient.Candidate("Gemini", gemini),
+                FallbackModelClient.Candidate("Groq", groq),
+            ),
+        )
+        val notes = mutableListOf<String>()
+        var resets = 0
+        withContext(ModelStatusObserver { notes += it }) {
+            val first = fallback.nextWithRetry("sys", emptyList(), emptyList(), {}, {}, { resets++ }, kotlin.random.Random(0))
+            assertEquals("from-groq-1", first.text)
+            val second = fallback.nextWithRetry("sys", emptyList(), emptyList(), {}, {}, { resets++ }, kotlin.random.Random(0))
+            assertEquals("from-groq-2", second.text)
         }
+        assertEquals(1, gemini.calls)
+        assertEquals(2, groq.calls)
+        assertEquals(1, resets)
+        assertEquals("Groq", fallback.activeName)
+        assertEquals(listOf("Rate limit on Gemini — switching to Groq"), notes)
     }
 
     @Test fun switchesOnQuotaExceededWithout429Status() = runBlocking {

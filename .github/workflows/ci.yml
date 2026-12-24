@@ -27,16 +27,20 @@ jobs:
       # Also checks that gradle-wrapper.jar is an official Gradle release.
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0.6.5.0.6.5.0
 
-      # lintRelease catches checks that only fail in a release build; it needs no signing key.
-      - name: Unit tests, lint and debug build
-        run: ./gradlew testDebugUnitTest lintDebug lintRelease assembleDebug --console=plain
+      - name: Build debug APK
+        run: ./gradlew assembleDebug --console=plain
 
       - name: Upload debug APK
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: igris-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+          if-no-files-found: ignore
+
+      # lintRelease catches checks that only fail in a release build; it needs no signing key.
+      - name: Unit tests and lint
+        run: ./gradlew testDebugUnitTest lintDebug lintRelease --console=plain
 
       - name: Upload unit test report
         if: failure()
