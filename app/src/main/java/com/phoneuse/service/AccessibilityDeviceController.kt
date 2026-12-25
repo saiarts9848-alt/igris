@@ -237,7 +237,7 @@ class AccessibilityDeviceController(
         val size = limits.fit(bitmap.width, bitmap.height)
         val scaled = Bitmap.createScaledBitmap(bitmap, size.width, size.height, true)
         val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+        scaled.compress(Bitmap.CompressFormat.JPEG, 55, out)
         if (scaled !== bitmap) scaled.recycle()
         bitmap.recycle()
         return Screenshot(out.toByteArray(), size)

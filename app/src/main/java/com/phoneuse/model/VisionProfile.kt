@@ -35,7 +35,7 @@ data class VisionProfile(
         private val FAMILIES: List<Pair<Regex, (String) -> VisionProfile>> = listOf(
             Regex("""(^|[/.~])claude""") to ::claude,
             Regex("""(^|[/.~])(gpt-|chatgpt|codex|o\d)""") to ::gpt,
-            Regex("""(^|[/.~])gemini""") to { _ -> VisionProfile(NORMALIZED_1000) },
+            Regex("""(^|[/.~])gemini""") to { _ -> VisionProfile(NORMALIZED_1000, ImageLimits(maxEdge = 800)) },
             Regex("""(^|[/.~])grok""") to { _ -> UNKNOWN },
             Regex("""(^|[/.~])qwen""") to { _ -> UNKNOWN },
         )

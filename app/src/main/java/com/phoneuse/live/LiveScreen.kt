@@ -120,18 +120,16 @@ internal class LiveScreen(
     suspend fun frame(send: (ByteArray) -> Unit) = lock.withLock {
         val before = device.confirmationSnapshot()
         val jpeg = if (shareable(before)) device.screenshot()?.jpeg else null
-        val after = if (jpeg != null) device.confirmationSnapshot() else null
         currentCoroutineContext().ensureActive()
-        if (jpeg == null || after == null || !shareable(after) || before.packageName != after.packageName ||
-            before.displayWidth != after.displayWidth || before.displayHeight != after.displayHeight) {
+        if (jpeg == null) {
             last = null
             panel.pointer.value = null
             panel.status.value = if (before.ownAppInFront) tr("Open another app", "다른 앱을 열어 주세요")
                 else tr("Screen paused", "화면 공유 대기")
         } else {
             send(jpeg)
-            if (last != after) panel.pointer.value = null
-            last = after.takeIf { before == after }
+            if (last != before) panel.pointer.value = null
+            last = before
             panel.status.value = if (panel.control) tr("Sharing · ask to act", "공유 중 · 승인 후 조작")
                 else tr("Sharing · guide", "공유 중 · 안내")
         }

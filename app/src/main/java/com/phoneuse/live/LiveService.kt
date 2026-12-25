@@ -78,14 +78,15 @@ class LiveService : Service() {
         overlay.showLive(panel) { job?.cancel() }
         try {
             val settings = AppGraph.settings
-            val key = settings.providerKey(AuthMode.GEMINI).first()
-            check(key.isNotBlank())
+            val keys = settings.geminiKeys()
+            check(keys.isNotEmpty())
+            val primaryKey = keys.first()
             launch {
                 while (available()) delay(200)
                 job?.cancel()
             }
             launch {
-                settings.providerKey(AuthMode.GEMINI).first { it != key }
+                settings.providerKey(AuthMode.GEMINI).first { it != primaryKey }
                 job?.cancel()
             }
             val screen = LiveScreen(access.controller, panel, ::available) {
@@ -93,30 +94,42 @@ class LiveService : Service() {
             }
             val audio = LiveAudio()
             withContext(Dispatchers.Default) {
-                connectLive(AppGraph.http, key, panel.control, object : LivePeer {
-                    override suspend fun stream(send: (String) -> Unit) = coroutineScope {
-                        launch {
-                            panel.mic.collectLatest { enabled ->
-                                if (enabled) audio.record { send(LiveProtocol.media(it, false)) }
-                                else send(LiveProtocol.AUDIO_END)
+                var lastError: Exception? = null
+                for (key in keys) {
+                    try {
+                        connectLive(AppGraph.http, key, panel.control, object : LivePeer {
+                            override suspend fun stream(send: (String) -> Unit) = coroutineScope {
+                                launch {
+                                    panel.mic.collectLatest { enabled ->
+                                        if (enabled) audio.record { send(LiveProtocol.media(it, false)) }
+                                        else send(LiveProtocol.AUDIO_END)
+                                    }
+                                }
+                                launch {
+                                    for (text in panel.instructions) send(LiveProtocol.text(text))
+                                }
+                                launch { audio.playback() }
+                                while (isActive) {
+                                    screen.frame { send(LiveProtocol.media(it, true)) }
+                                    delay(1000)
+                                }
                             }
-                        }
-                        launch {
-                            for (text in panel.instructions) send(LiveProtocol.text(text))
-                        }
-                        launch { audio.playback() }
-                        while (isActive) {
-                            screen.frame { send(LiveProtocol.media(it, true)) }
-                            delay(1000)
-                        }
+                            override fun play(pcm: ByteArray) = audio.enqueue(pcm)
+                            override fun interrupt() {
+                                audio.interrupt()
+                                panel.pointer.value = null
+                            }
+                            override suspend fun perform(call: LiveCall) = screen.perform(call)
+                        })
+                        lastError = null
+                        break
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        lastError = e
                     }
-                    override fun play(pcm: ByteArray) = audio.enqueue(pcm)
-                    override fun interrupt() {
-                        audio.interrupt()
-                        panel.pointer.value = null
-                    }
-                    override suspend fun perform(call: LiveCall) = screen.perform(call)
-                })
+                }
+                lastError?.let { throw it }
             }
         } finally {
             overlay.hide()

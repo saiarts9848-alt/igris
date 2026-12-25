@@ -1,21 +1,55 @@
 package com.phoneuse.assist
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import com.phoneuse.app.AppGraph
 import com.phoneuse.app.FontSize
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.app.dictationWaitNow
 import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
+import com.phoneuse.ui.voice.VoiceBar
 import com.phoneuse.ui.voice.VoiceSheet
 import com.phoneuse.ui.voice.rememberVoiceInput
+import com.phoneuse.voice.GeminiAudioTranscriber
+import com.phoneuse.voice.VoiceEngine
+import com.phoneuse.voice.VoiceError
+import com.phoneuse.voice.VoicePhase
+import com.phoneuse.voice.VoiceRecognizer
+import com.phoneuse.voice.VoiceState
+import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.phoneuse.i18n.tr
+import com.phoneuse.ui.theme.pu
 
 /**
  * Voice input for windows that cannot host it themselves: the assistant sheet's 🎤 (the sheet hides and starts
@@ -51,6 +85,16 @@ class AssistVoiceActivity : ComponentActivity() {
             val mode by AppGraph.themeMode.collectAsState()
             val fontSize by AppGraph.fontSize.collectAsState()
             PhoneUseTheme(isDark(mode ?: ThemeMode.SYSTEM), (fontSize ?: FontSize.DEFAULT).scale) {
+                val useGeminiAudio = remember(id) {
+                    id == null && VoiceRecognizer.detectEngine(this@AssistVoiceActivity) == VoiceEngine.Dialog
+                }
+                if (useGeminiAudio) {
+                    GeminiAudioVoiceOverlay(
+                        onText = ::onText,
+                        onCancel = { onText(null) },
+                    )
+                    return@PhoneUseTheme
+                }
                 val voice = rememberVoiceInput(
                     onText = ::onText,
                     onEnd = { interrupt(); finish() },
@@ -145,6 +189,91 @@ class AssistVoiceActivity : ComponentActivity() {
     override fun onDestroy() {
         if (!isChangingConfigurations) interrupt()
         super.onDestroy()
+    }
+
+    @androidx.compose.runtime.Composable
+    private fun GeminiAudioVoiceOverlay(onText: (String?) -> Unit, onCancel: () -> Unit) {
+        val scope = rememberCoroutineScope()
+        val stopSignal = remember { AtomicBoolean(false) }
+        var state by remember { mutableStateOf(VoiceState(phase = VoicePhase.STARTING)) }
+        var startTick by remember { mutableStateOf(0) }
+
+        fun runRecording() {
+            stopSignal.set(false)
+            scope.launch {
+                val keys = runCatching { AppGraph.settings.geminiKeys() }.getOrDefault(emptyList())
+                if (keys.isEmpty()) {
+                    state = VoiceState(phase = VoicePhase.ERROR, error = VoiceError.UNAVAILABLE)
+                    Toast.makeText(
+                        applicationContext,
+                        tr("Add a Gemini API key in Settings for voice input.", "음성 입력을 쓰려면 설정에서 Gemini API 키를 넣어 주세요."),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                    return@launch
+                }
+                state = VoiceState(phase = VoicePhase.LISTENING, partial = tr("Listening…", "듣는 중…"))
+                val wait = runCatching { AppGraph.dictationWaitNow() }.getOrDefault(6)
+                val wav = GeminiAudioTranscriber.recordWav(stopSignal, waitSeconds = wait) { level ->
+                    state = state.copy(level = level)
+                }
+                if (done) return@launch
+                if (wav == null) {
+                    state = VoiceState(phase = VoicePhase.ERROR, error = VoiceError.NO_MATCH)
+                    return@launch
+                }
+                state = VoiceState(phase = VoicePhase.PROCESSING, partial = tr("Transcribing…", "변환 중…"))
+                val text = GeminiAudioTranscriber.transcribe(AppGraph.http, keys, wav)
+                if (done) return@launch
+                if (text.isNullOrBlank()) {
+                    state = VoiceState(phase = VoicePhase.ERROR, error = VoiceError.NO_MATCH)
+                } else {
+                    onText(text)
+                }
+            }
+        }
+
+        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) runRecording()
+            else state = VoiceState(phase = VoicePhase.ERROR, error = VoiceError.PERMISSION)
+        }
+
+        LaunchedEffect(startTick) {
+            val granted = ContextCompat.checkSelfPermission(this@AssistVoiceActivity, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+            if (granted) runRecording()
+            else permission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+
+        val dismiss = {
+            stopSignal.set(true)
+            onCancel()
+        }
+        BackHandler(onBack = dismiss)
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(pu.scrim)
+                .clickable(remember { MutableInteractionSource() }, indication = null, onClick = dismiss)
+                .imePadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(30.dp))
+                    .background(pu.bubble)
+                    .clickable(remember { MutableInteractionSource() }, indication = null) {}
+                    .padding(6.dp),
+            ) {
+                VoiceBar(
+                    state = state,
+                    onCancel = dismiss,
+                    onDone = { stopSignal.set(true) },
+                    onRetry = { startTick++ },
+                )
+            }
+        }
     }
 
     companion object {

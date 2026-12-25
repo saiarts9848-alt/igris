@@ -71,7 +71,7 @@ internal fun PhoneControlPage(settings: SettingsStore, onBack: () -> Unit, modif
     val confirmSend by settings.confirmSend.collectAsState(false)
     val floatingButton by settings.floatingButton.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(SettingsStore.DEFAULT_ASSIST_ACTION)
-    val speed by settings.controlSpeed.collectAsState(ControlSpeed.NORMAL)
+    val speed by settings.controlSpeed.collectAsState(ControlSpeed.FAST)
     var choice by remember { mutableStateOf<Choice?>(null) }
     SettingsPage(tr("Phone control", "폰 조작"), onBack, modifier) {
         Section(tr("Always protected", "항상 보호"))

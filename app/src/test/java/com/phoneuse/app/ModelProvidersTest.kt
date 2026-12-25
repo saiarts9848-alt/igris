@@ -66,9 +66,9 @@ class ModelProvidersTest {
         assertEquals("gpt-6.1-terra", ModelProviders.chosenModel(prefs, AuthMode.CHATGPT))
     }
 
-    @Test fun grokAndGeminiHaveNoLightModel() {
+    @Test fun grokHasNoLightModelAndGeminiUsesFlashLite() {
         assertEquals(null, ModelProviders.lightModel(mutablePreferencesOf(), AuthMode.GROK))
-        assertEquals(null, ModelProviders.lightModel(mutablePreferencesOf(), AuthMode.GEMINI))
+        assertEquals(ModelProviders.GEMINI_DEFAULT, ModelProviders.lightModel(mutablePreferencesOf(), AuthMode.GEMINI))
     }
 
     @Test fun anOpenAiKeyListsTheGptChatgptAndOFamiliesOnly() {

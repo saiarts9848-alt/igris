@@ -75,14 +75,13 @@ sealed interface ModelBackend {
 }
 
 /**
- * Fallback priority for API-key providers when the primary provider hits HTTP 429 or quota exhaustion.
+ * Fallback priority for non-GPT API-key providers when the primary provider hits HTTP 429 or quota exhaustion.
  * OpenAI-compatible servers (such as OpenRouter or Groq) come first so users can fall back to free/fast tiers.
  */
 internal val FALLBACK_PROVIDER_ORDER: List<AuthMode> = listOf(
     AuthMode.COMPATIBLE,
     AuthMode.GROK,
     AuthMode.CLAUDE,
-    AuthMode.API_KEY,
     AuthMode.GEMINI,
 )
 
@@ -96,13 +95,17 @@ internal suspend fun SettingsStore.chosenBackend(planAuth: ModelAuth): ModelBack
 }
 
 /**
- * Additional configured API-key providers (in [FALLBACK_PROVIDER_ORDER]) to try when [primary] exhausts
- * its keys or hits HTTP 429 / quota limits. Only providers with a saved key are included.
+ * Additional configured non-GPT API-key providers to try when [primary] exhausts its keys or hits
+ * HTTP 429 / quota limits. Candidates sharing [primary]'s screenshot [com.phoneuse.model.VisionProfile.format]
+ * come first so mid-run coordinate taps remain accurate. Only providers with a saved key are included.
  */
-internal suspend fun SettingsStore.fallbackBackends(primary: ModelBackend): List<ModelBackend> =
-    FALLBACK_PROVIDER_ORDER
+internal suspend fun SettingsStore.fallbackBackends(primary: ModelBackend): List<ModelBackend> {
+    val primaryFormat = ModelProviders.vision(primary.mode, primary.selection.main).format
+    return FALLBACK_PROVIDER_ORDER
         .filter { it != primary.mode }
         .mapNotNull { mode -> backendFor(mode, planAuth = null, requireCompatibleKey = true) }
+        .sortedBy { if (ModelProviders.vision(it.mode, it.selection.main).format == primaryFormat) 0 else 1 }
+}
 
 private suspend fun SettingsStore.backendFor(
     mode: AuthMode,

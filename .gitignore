@@ -20,3 +20,5 @@ keystore.properties
 *.keystore
 .env
 galaxy-test/
+
+.agents/skills/

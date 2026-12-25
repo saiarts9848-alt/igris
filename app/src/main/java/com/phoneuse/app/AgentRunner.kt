@@ -538,8 +538,9 @@ class AgentRunner(
                     true
                 },
             )
-            val plansOn = backend is ModelBackend.OpenAi && options.fast && source == Source.APP && !suggested
-            if (plansOn) (primaryClient as? com.phoneuse.model.OpenAiResponsesClient)?.standby = socketStandby
+            val plansOn = ((backend is ModelBackend.OpenAi && options.fast) || backend.mode == AuthMode.GEMINI) &&
+                (source == Source.APP || source == Source.ASSIST) && !suggested
+            if (plansOn && backend is ModelBackend.OpenAi) (primaryClient as? com.phoneuse.model.OpenAiResponsesClient)?.standby = socketStandby
             val loop = AgentLoop(
                 model,
                 ToolExecutor(

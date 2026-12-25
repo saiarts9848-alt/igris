@@ -32,7 +32,7 @@ enum class ThemeMode { SYSTEM, LIGHT, DARK }
 enum class AssistAction { SUGGEST, TYPE }
 
 /** Settings "조작 속도": every settle wait of the agent is multiplied by [waitScale]. */
-enum class ControlSpeed(val waitScale: Double) { FAST(0.7), NORMAL(1.0), SLOW(1.4) }
+enum class ControlSpeed(val waitScale: Double) { FAST(0.55), NORMAL(1.0), SLOW(1.4) }
 
 /** Settings "글자 크기": multiplies the system font scale inside the app. */
 enum class FontSize(val scale: Float) { DEFAULT(1f), LARGE(1.15f), LARGEST(1.3f) }
@@ -200,7 +200,7 @@ class SettingsStore internal constructor(
     val confirmSend: Flow<Boolean> = store.data.map { it[CONFIRM_SEND] ?: false }
 
     val assistAction: Flow<AssistAction> = store.data.map { prefs -> enumOf(prefs[ASSIST_ACTION], DEFAULT_ASSIST_ACTION) }
-    val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.NORMAL) }
+    val controlSpeed: Flow<ControlSpeed> = store.data.map { prefs -> enumOf(prefs[CONTROL_SPEED], ControlSpeed.FAST) }
 
     val quietHours: Flow<QuietHours> = store.data.map { prefs ->
         QuietHours(
@@ -457,7 +457,7 @@ class SettingsStore internal constructor(
          * How long the main model thinks. No longer a setting: medium keeps simple tasks quick, and the fast helper
          * and lookups already run at low on their own.
          */
-        const val REASONING_EFFORT = "medium"
+        const val REASONING_EFFORT = "low"
         const val KEY_API = "api_key"
         /** Sign in with ChatGPT plan usage: the sign-in, each account's registration and this install's host id. */
         const val KEY_PLAN_TOKENS = "chatgpt_plan_tokens"

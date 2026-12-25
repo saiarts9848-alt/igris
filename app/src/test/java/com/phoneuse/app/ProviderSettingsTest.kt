@@ -96,5 +96,11 @@ class ProviderSettingsTest {
         settings.saveCompatibleServer("https://openrouter.ai/api/v1/", "")
         settings.setModel("google/gemini-2.0-flash-exp:free", AuthMode.COMPATIBLE)
         assertEquals(listOf(AuthMode.GROK), settings.fallbackBackends(primary).map { it.mode })
+
+        // Coordinate-space safety: Gemini (NORMALIZED_1000) prefers matching GROK before Claude (IMAGE_PIXELS),
+        // and OpenAI API_KEY is excluded from fallback order.
+        settings.setProviderKey(AuthMode.CLAUDE, "sk-ant-test-key")
+        settings.setProviderKey(AuthMode.API_KEY, "sk-openai-test-key")
+        assertEquals(listOf(AuthMode.GROK, AuthMode.CLAUDE), settings.fallbackBackends(primary).map { it.mode })
     }
 }
