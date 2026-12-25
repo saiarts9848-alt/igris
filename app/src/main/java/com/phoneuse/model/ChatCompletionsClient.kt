@@ -262,12 +262,13 @@ class ChatCompletionsClient(
     }
 
     private suspend fun cancellable(request: Request, onTextDelta: (String) -> Unit): ModelTurn = coroutineScope {
+        val launchObserver = currentCoroutineContext()[LaunchObserver]
         val call = http.newCall(request)
         val watcher = launch(start = CoroutineStart.UNDISPATCHED) {
             try { awaitCancellation() } finally { call.cancel() }
         }
         try {
-            stream(call, Accumulator(onTextDelta))
+            stream(call, Accumulator(onTextDelta, launchObserver))
         } finally {
             watcher.cancel()
         }
@@ -311,7 +312,11 @@ class ChatCompletionsClient(
     }
 
     /** One streamed response: text, calls accumulated by index, usage, timings. */
-    private inner class Accumulator(private val onTextDelta: (String) -> Unit) {
+    private inner class Accumulator(
+        private val onTextDelta: (String) -> Unit,
+        launchObserver: LaunchObserver? = null,
+    ) {
+        private val launchDecoder = launchObserver?.let { StreamedLaunch.ChatToolDecoder(it) }
         private val text = StringBuilder()
         private var hasText = false
         private val reasoning = StringBuilder()
@@ -366,10 +371,19 @@ class ChatCompletionsClient(
             }
             val partial = calls.getOrPut(index) { PartialCall() }
             if (id != null) partial.id = id
+            var fnName: String? = null
+            var argsDelta: String? = null
             (c["function"] as? JsonObject)?.let { f ->
-                f.string("name")?.takeIf { it.isNotEmpty() }?.let { partial.name = it }
-                f.string("arguments")?.let { partial.arguments.append(it) }
+                f.string("name")?.takeIf { it.isNotEmpty() }?.let {
+                    fnName = it
+                    partial.name = it
+                }
+                f.string("arguments")?.let {
+                    argsDelta = it
+                    partial.arguments.append(it)
+                }
             }
+            launchDecoder?.chunk(index, id ?: partial.id, fnName, argsDelta)
             (c["extra_content"] as? JsonObject)?.let { partial.extra = it }
         }
 

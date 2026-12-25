@@ -172,7 +172,7 @@ object GeminiAudioTranscriber {
                 }
             }
         } finally {
-            runCatching { recorder.stop() }
+            try { recorder.stop() } catch (_: RuntimeException) {}
             recorder.release()
         }
         if (!heardSpeech || out.size() < 3200) null else buildWav(out.toByteArray(), SAMPLE_RATE)

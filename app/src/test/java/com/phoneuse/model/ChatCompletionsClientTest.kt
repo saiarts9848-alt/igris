@@ -363,4 +363,37 @@ class ChatCompletionsClientTest {
         assertFalse(text, text.contains("encrypted_content"))
         assertNull((Json.parseToJsonElement(text) as JsonObject)["reasoning"])
     }
+
+    @Test fun streamsLeadingLaunchDirectiveForUiPlan() = runBlocking {
+        val body = buildString {
+            append("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"ui_plan","arguments":"{\"launch\":\"Set"}}]}}]}""" + "\n\n")
+            append("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"tings\",\"taps\":[{\"target\":\"Wi-Fi\"}]}"}}]}}]}""" + "\n\n")
+            append("""data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""" + "\n\n")
+            append("data: [DONE]\n\n")
+        }
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(body))
+        val launched = mutableListOf<StreamedLaunch>()
+        val observer = LaunchObserver { launched += it }
+        val turn = kotlinx.coroutines.withContext(observer) {
+            client().next("i", listOf(InputItem.UserText("open wifi")), emptyList()) {}
+        }
+        assertEquals(1, launched.size)
+        assertEquals(StreamedLaunch("c1", "Settings", panel = false), launched.single())
+        assertEquals("ui_plan", turn.calls.single().name)
+    }
+
+    @Test fun streamsLeadingPanelDirectiveForUiPlan() = runBlocking {
+        val body = buildString {
+            append("""data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","type":"function","function":{"name":"ui_plan","arguments":"{\"panel\":\"android.settings.WIFI_SETTINGS\",\"taps\":[]}"}}]}}]}""" + "\n\n")
+            append("""data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}""" + "\n\n")
+            append("data: [DONE]\n\n")
+        }
+        server.enqueue(MockResponse().setHeader("Content-Type", "text/event-stream").setBody(body))
+        val launched = mutableListOf<StreamedLaunch>()
+        val observer = LaunchObserver { launched += it }
+        kotlinx.coroutines.withContext(observer) {
+            client().next("i", listOf(InputItem.UserText("open wifi")), emptyList()) {}
+        }
+        assertEquals(listOf(StreamedLaunch("c2", "android.settings.WIFI_SETTINGS", panel = true)), launched)
+    }
 }

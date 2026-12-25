@@ -56,4 +56,57 @@ internal data class StreamedLaunch(val callId: String, val name: String, val pan
             private val firstField = Regex("""^\s*\{\s*"(launch|panel)"\s*:\s*"([^"\\\p{Cc}]{1,120})"\s*[,}]""")
         }
     }
+
+    /**
+     * Streams a leading `"launch"` or `"panel"` directive from OpenAI-compatible Chat Completions tool call chunks
+     * (used by Gemini, Grok, and OpenAI-compatible servers) so the app opens while the rest of `ui_plan` streams.
+     */
+    class ChatToolDecoder(private val observer: LaunchObserver) {
+        private var callIndex: Int? = null
+        private var callId: String? = null
+        private var name: String? = null
+        private var closed = false
+        private val buffer = StringBuilder()
+
+        fun chunk(index: Int, id: String?, functionName: String?, argumentsDelta: String?) {
+            if (closed) return
+            if (callIndex == null) {
+                callIndex = index
+            } else if (callIndex != index) {
+                closed = true
+                return
+            }
+            if (!id.isNullOrBlank() && callId == null) callId = id
+            if (!functionName.isNullOrBlank()) {
+                name = (name ?: "") + functionName
+                if (name != "ui_plan" && !"ui_plan".startsWith(name!!)) {
+                    closed = true
+                    return
+                }
+            }
+            val delta = argumentsDelta ?: return
+            if (name != "ui_plan" || callId.isNullOrBlank()) {
+                if (buffer.length + delta.length > 1024) { closed = true; return }
+                buffer.append(delta)
+                return
+            }
+            if (buffer.length + delta.length > 1024) { closed = true; return }
+            buffer.append(delta)
+            tryEmit()
+        }
+
+        private fun tryEmit() {
+            val id = callId ?: return
+            if (closed || name != "ui_plan") return
+            val match = firstField.find(buffer) ?: return
+            closed = true
+            val panel = match.groupValues[1] == "panel"
+            val value = match.groupValues[2]
+            if (!panel || isPanel(value)) observer.accept(StreamedLaunch(id, value, panel))
+        }
+
+        companion object {
+            private val firstField = Regex("""^\s*\{\s*"(launch|panel)"\s*:\s*"([^"\\\p{Cc}]{1,120})"\s*[,}]""")
+        }
+    }
 }
