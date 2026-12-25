@@ -116,6 +116,11 @@ class ToolExecutor(
     /** Settings "모델에 보내는 화면 내용: 글자만": false keeps screenshots out of the run (the screen tree still goes). */
     private val screenshots: Boolean = true,
     /**
+     * Skip screenshots on text-rich screens where Accessibility labels already describe the UI, falling back to
+     * screenshots on sparse screens, explicit `screenshot` calls, `STOPPED:` or no-change retries.
+     */
+    private val treeFirst: Boolean = false,
+    /**
      * An earlier run of this conversation read third-party text (ChatRepository.thirdPartySeen): its
      * history may carry that text, so remember only guesses, user_authorized is ignored, the confirm setting
      * does not skip cards and a typed confirmed write is refused. The card's own button still saves.
@@ -1739,13 +1744,24 @@ class ToolExecutor(
             // A stable prediction is consumed by the local verifier. Still test capture protection,
             // but avoid taking an image no model will see.
             val verified = stablePlanScreen === screen && expectedScreen != null
-            val capture = if (!screenshots || verified || probeOnly) Capture.PROBE else Capture.IMAGE
+            val capture = if (!screenshots || verified || probeOnly || shouldSkipScreenshot(head, screen)) {
+                Capture.PROBE
+            } else {
+                Capture.IMAGE
+            }
             val (visible, image) = checkedScreen(screen, capture)
             if (visionOnly) ToolResult(prefix + VisionInput.dimensions(visible), visible, image?.jpeg, null, fact = ActionFact.Read)
             else shown(prefix, visible, image)
         } catch (e: WithheldScreen) {
             withheldResult(prefix, e.screen)
         }
+    }
+
+    internal fun shouldSkipScreenshot(head: String, screen: CompressedScreen): Boolean {
+        if (!treeFirst || visionOnly || screen.captureBlocked) return false
+        if (head.startsWith("STOPPED:") || head.contains("no visible change", ignoreCase = true)) return false
+        val labeled = screen.labels.values.count { it.isNotBlank() }
+        return screen.elements.size >= TREE_FIRST_MIN_ELEMENTS && labeled >= TREE_FIRST_MIN_LABELED
     }
 
     /** [screen] as the model gets it: its text in the space of exactly [image], which later coordinates are read in. */
@@ -1936,6 +1952,9 @@ class ToolExecutor(
         /** How long a batch step's target label may take to appear, and how often the screen is re-read. */
         const val TARGET_WAIT_MS = 5000L
         const val TARGET_POLL_MS = 75L
+        /** Minimum elements and labeled controls required for tree-first screenshot skipping. */
+        internal const val TREE_FIRST_MIN_ELEMENTS = 4
+        internal const val TREE_FIRST_MIN_LABELED = 4
 
         /**
          * The element labelled [label] on [screen]: an exact label (ignoring case and spacing) before one that

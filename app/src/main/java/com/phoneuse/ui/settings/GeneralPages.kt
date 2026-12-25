@@ -70,6 +70,7 @@ internal fun PhoneControlPage(settings: SettingsStore, onBack: () -> Unit, modif
     val scope = rememberCoroutineScope()
     val confirmSend by settings.confirmSend.collectAsState(false)
     val floatingButton by settings.floatingButton.collectAsState(true)
+    val treeFirst by settings.treeFirst.collectAsState(true)
     val assistAction by settings.assistAction.collectAsState(SettingsStore.DEFAULT_ASSIST_ACTION)
     val speed by settings.controlSpeed.collectAsState(ControlSpeed.FAST)
     var choice by remember { mutableStateOf<Choice?>(null) }
@@ -92,6 +93,7 @@ internal fun PhoneControlPage(settings: SettingsStore, onBack: () -> Unit, modif
         Section(tr("Control", "조작"))
         Group {
             SwitchRow(PuIcons.Mic, tr("Floating voice button", "플로팅 음성 버튼"), tr("Keep a draggable mic button over any screen for direct voice access", "접근성이 켜져 있을 때 다른 화면 위에 음성 버튼을 항상 표시해요"), floatingButton, first = true, anchor = "control.floatingButton") { v -> scope.launch { settings.setFloatingButton(v) } }
+            SwitchRow(PuIcons.Bolt, tr("Tree-first fast mode", "텍스트 우선 빠른 모드"), tr("Skip screenshots on text-rich screens for faster replies and lower token use. Still captures images when a step stalls or a screen lacks labels", "글자 라벨이 충분한 화면에서는 스크린샷을 생략해 속도를 높이고 토큰을 아껴요. 화면이 바뀌지 않거나 라벨이 적으면 자동으로 스크린샷을 찍어요"), treeFirst, anchor = "control.treeFirst") { v -> scope.launch { settings.setTreeFirst(v) } }
             NavRow(PuIcons.Bolt, tr("Control speed", "조작 속도"), label(SPEED_LABELS, speed), onClick = { choice = Choice.SPEED }, anchor = "control.speed")
             NavRow(PuIcons.Phone, tr("Press and hold side button", "측면 버튼 길게 누르기"), label(ASSIST_LABELS, assistAction), onClick = { choice = Choice.ASSIST }, anchor = "control.assist")
         }

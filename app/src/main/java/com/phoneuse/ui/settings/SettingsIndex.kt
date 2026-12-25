@@ -77,6 +77,7 @@ object SettingsIndex {
         SettingEntry("control.confirmSend", SettingsDest.PHONE_CONTROL, "Confirm before sending messages", "메시지 보내기 전 확인", listOf("approve", "승인", "confirm", "확인")),
         SettingEntry("control.locks", SettingsDest.PHONE_CONTROL, "Always-on protections", "항상 켜진 보호", listOf("payment", "결제", "password", "비밀번호", "delete", "삭제")),
         SettingEntry("control.floatingButton", SettingsDest.PHONE_CONTROL, "Floating voice button", "플로팅 음성 버튼", listOf("floating", "bubble", "orb", "mic", "플로팅", "음성")),
+        SettingEntry("control.treeFirst", SettingsDest.PHONE_CONTROL, "Tree-first fast mode", "텍스트 우선 빠른 모드", listOf("screenshot", "fast", "speed", "tree", "tokens", "빠른", "스크린샷")),
         SettingEntry("control.speed", SettingsDest.PHONE_CONTROL, "Control speed", "조작 속도", listOf("slow", "fast", "천천히", "빠르게")),
         SettingEntry("control.assist", SettingsDest.PHONE_CONTROL, "Press and hold side button", "측면 버튼 길게 누르기", listOf("side key", "assistant", "어시스턴트")),
         // Notifications

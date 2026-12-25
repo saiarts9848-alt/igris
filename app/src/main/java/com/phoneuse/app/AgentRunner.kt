@@ -572,6 +572,7 @@ class AgentRunner(
                     // The switch never widens a routine run: nobody wrote this request just now.
                     confirmSend = settings.confirmSend.first() || source == Source.ROUTINE,
                     screenshots = images,
+                    treeFirst = settings.treeFirst.first(),
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     vision = vision,
