@@ -4,6 +4,9 @@ import android.accessibilityservice.AccessibilityService
 import android.annotation.SuppressLint
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -28,6 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.platform.LocalFocusManager
@@ -84,6 +90,7 @@ internal class SkydiveBubble(
     override val state = MutableStateFlow(AgentUiState())
     override var onCardResult: (id: Long, result: String) -> Boolean = { _, _ -> false }
     override var onClosed: () -> Unit = {}
+    var onUserTouchOutside: () -> Unit = {}
 
     @Volatile
     override var isClosed = false
@@ -121,7 +128,22 @@ internal class SkydiveBubble(
 
     private val orbSize = ((ORB + ROOM * 2).value * service.resources.displayMetrics.density).roundToInt()
     private val touch = OrbTouch()
-    private val orb = OverlayComposeView(service) { Box(Modifier.padding(ROOM)) { Orb(ORB) } }
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var lastCardTouchAt = 0L
+    private val orb = OverlayComposeView(
+        service,
+        onTouchOutside = {
+            if (!isClosed && visible && !_reading.value) {
+                mainHandler.postDelayed({
+                    if (!isClosed && visible && !_reading.value &&
+                        SystemClock.uptimeMillis() - lastCardTouchAt > CARD_TOUCH_GRACE_MS
+                    ) {
+                        onUserTouchOutside()
+                    }
+                }, OUTSIDE_TOUCH_SETTLE_MS)
+            }
+        },
+    ) { Box(Modifier.padding(ROOM)) { Orb(ORB) } }
     private val card = OverlayComposeView(service, onTouchOutside = ::collapse) { Card() }
     private val orbParams = params("Skydive")
     private val cardParams = params("Skydive card")
@@ -224,6 +246,8 @@ internal class SkydiveBubble(
     fun close() {
         if (isClosed) return
         isClosed = true
+        visible = false
+        mainHandler.removeCallbacksAndMessages(null)
         onClosed()
         peekTimer?.cancel()
         settling?.cancel()
@@ -285,7 +309,18 @@ internal class SkydiveBubble(
             onAnswer = { answer -> confirm?.let { onCardResult(it.id, answer) } },
         )
         val density = service.resources.displayMetrics.density
-        BubbleCard(shown, confirm, OrbSide(dock.onRight, dock.onBottom && !writing), (screen().width() / density).dp, (screen().height() / density).dp, input) { Orb(it) }
+        Box(
+            Modifier.pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        if (event.type == PointerEventType.Press) lastCardTouchAt = SystemClock.uptimeMillis()
+                    }
+                }
+            },
+        ) {
+            BubbleCard(shown, confirm, OrbSide(dock.onRight, dock.onBottom && !writing), (screen().width() / density).dp, (screen().height() / density).dp, input) { Orb(it) }
+        }
     }
 
     @OptIn(ExperimentalComposeUiApi::class)
@@ -442,5 +477,7 @@ internal class SkydiveBubble(
         /** Time for the input dispatcher to take the new window flags (OverlayManager waits the same way). */
         const val FLAGS_APPLY_MS = 60L
         const val FOCUS_MS = 120L
+        const val CARD_TOUCH_GRACE_MS = 150L
+        const val OUTSIDE_TOUCH_SETTLE_MS = 32L
     }
 }

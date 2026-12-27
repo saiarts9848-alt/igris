@@ -211,9 +211,9 @@ sealed class StoredCredential {
         override val id = "compatible"
         override val title get() = providerName(AuthMode.COMPATIBLE)
     }
-    data class Skydive(override val detail: String) : StoredCredential() {
-        override val id = "skydive"
-        override val title get() = tr("Skydive ChatGPT sign-in", "Skydive ChatGPT 로그인")
+    data class GroqVoice(override val detail: String) : StoredCredential() {
+        override val id = "groq_voice"
+        override val title get() = tr("Groq Whisper API key", "Groq Whisper API 키")
     }
     data class Google(override val detail: String) : StoredCredential() {
         override val id = "google"
@@ -236,11 +236,8 @@ suspend fun loadCredentials(settings: SettingsStore): List<StoredCredential> = w
             else -> StoredCredential.Key(p.mode, p.detail)
         }
     }
-    runCatching {
-        val skydive = com.phoneuse.skydive.SkydiveRuntime.account
-        skydive.load()
-        skydive.label.value?.let { out += StoredCredential.Skydive(it) }
-    }
+    val groq = settings.groqApiKey.first().trim()
+    if (groq.isNotEmpty()) out += StoredCredential.GroqVoice(maskKey(groq))
     runCatching {
         val store = AppGraph.connectors.store
         store.load()
@@ -287,8 +284,8 @@ suspend fun removeCredential(settings: SettingsStore, http: OkHttpClient, creden
                 moveDefaultOff(settings, AuthMode.COMPATIBLE)
                 true
             }
-            is StoredCredential.Skydive -> {
-                com.phoneuse.skydive.SkydiveRuntime.account.signOut()
+            is StoredCredential.GroqVoice -> {
+                settings.setGroqApiKey("")
                 true
             }
             is StoredCredential.Google -> {

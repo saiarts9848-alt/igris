@@ -8,7 +8,10 @@ import com.phoneuse.agent.GlobalAction
 import com.phoneuse.agent.QuickSettle
 import com.phoneuse.agent.ScreenInterruptedException
 import com.phoneuse.agent.Screenshot
+import com.phoneuse.screen.Bounds
 import com.phoneuse.screen.ImageLimits
+import com.phoneuse.screen.ImageSize
+import com.phoneuse.screen.MarkBox
 import com.phoneuse.agent.ServiceUnavailableException
 import com.phoneuse.agent.SettleKind
 import com.phoneuse.agent.TwoFingerGesture
@@ -195,6 +198,9 @@ internal object LiveDeviceController : DeviceController {
     override suspend fun confirmationSnapshot(): ScreenSnapshot = ready().confirmationSnapshot()
     override suspend fun preview(areas: List<com.phoneuse.screen.Bounds>): ScreenSnapshot = device().preview(areas)
     override suspend fun screenshot(limits: ImageLimits): Screenshot? = ready().screenshot(limits)
+    override fun annotateScreenshot(jpeg: ByteArray, size: ImageSize, boxes: List<MarkBox>): ByteArray =
+        device().annotateScreenshot(jpeg, size, boxes)
+    override suspend fun liveBounds(node: UiNode): Bounds = readyToAct().liveBounds(node)
     override suspend fun canCaptureScreen(): Boolean = ready().canCaptureScreen()
     override suspend fun clickMenu(node: UiNode): Boolean = readyToAct().clickMenu(node)
     override suspend fun tap(x: Int, y: Int): Boolean = readyToAct().tap(x, y)

@@ -59,7 +59,7 @@ class SkydiveService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(com.phoneuse.R.drawable.ic_stat_phoneuse)
             .setContentTitle(tr("Skydive is floating", "Skydive가 떠 있어요"))
-            .setContentText(tr("The screen and microphone are sent only during a session", "화면과 마이크는 세션 중에만 OpenAI로 보내요"))
+            .setContentText(tr("The screen and microphone are sent to Gemini only during a session", "화면과 마이크는 세션 중에만 Gemini로 보내요"))
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, tr("Close", "닫기"), close).build())
             .build()

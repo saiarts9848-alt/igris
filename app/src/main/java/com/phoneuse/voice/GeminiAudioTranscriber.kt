@@ -157,19 +157,20 @@ object GeminiAudioTranscriber {
             while (!stopSignal.get()) {
                 currentCoroutineContext().ensureActive()
                 val read = recorder.read(buf, 0, buf.size)
+                if (read < 0) break
+                val now = System.currentTimeMillis()
                 if (read > 0) {
                     out.write(buf, 0, read)
                     val rms = computeRms(buf, read)
                     onLevel((rms / 4500.0).toFloat().coerceIn(0f, 1f))
-                    val now = System.currentTimeMillis()
                     if (rms >= SPEECH_RMS_THRESHOLD) {
                         heardSpeech = true
                         lastSpeechMs = now
                     }
-                    if (now - startMs >= MAX_RECORD_MS) break
-                    if (!heardSpeech && now - startMs >= maxWaitMs) break
-                    if (heardSpeech && now - lastSpeechMs >= SILENCE_STOP_MS) break
                 }
+                if (now - startMs >= MAX_RECORD_MS) break
+                if (!heardSpeech && now - startMs >= maxWaitMs) break
+                if (heardSpeech && now - lastSpeechMs >= SILENCE_STOP_MS) break
             }
         } finally {
             try { recorder.stop() } catch (_: RuntimeException) {}

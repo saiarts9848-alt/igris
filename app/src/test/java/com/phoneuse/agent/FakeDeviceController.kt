@@ -1,7 +1,9 @@
 package com.phoneuse.agent
 
+import com.phoneuse.screen.Bounds
 import com.phoneuse.screen.ImageLimits
 import com.phoneuse.screen.ImageSize
+import com.phoneuse.screen.MarkBox
 import com.phoneuse.screen.ScreenSnapshot
 import com.phoneuse.screen.UiNode
 import com.phoneuse.service.EdgeGuard
@@ -42,12 +44,28 @@ class FakeDeviceController(snapshots: List<ScreenSnapshot> = emptyList()) : Devi
     /** The size [screenshot] gives; null makes the limits fit the display, as the real one does. */
     var imageSize: ImageSize? = null
 
+    /** Boxes passed to each [annotateScreenshot] call, in order. */
+    val annotatedCalls = mutableListOf<List<MarkBox>>()
+
+    /** Optional hook to transform annotated bytes in tests. */
+    var annotateHook: ((ByteArray, ImageSize, List<MarkBox>) -> ByteArray)? = null
+
+    /** Optional hook to simulate live node bounds shifting right before a tap. */
+    var liveBoundsHook: ((UiNode) -> Bounds)? = null
+
     override suspend fun screenshot(limits: ImageLimits): Screenshot? {
         record("screenshot()")
         this.limits += limits
         val shown = snapshots[(snapshotCount - 1).coerceIn(0, snapshots.size - 1)]
         return screenshotResult?.let { Screenshot(it, imageSize ?: limits.fit(shown.displayWidth, shown.displayHeight)) }
     }
+
+    override fun annotateScreenshot(jpeg: ByteArray, size: ImageSize, boxes: List<MarkBox>): ByteArray {
+        annotatedCalls += boxes
+        return annotateHook?.invoke(jpeg, size, boxes) ?: jpeg
+    }
+
+    override suspend fun liveBounds(node: UiNode): Bounds = liveBoundsHook?.invoke(node) ?: node.bounds
 
     /** What an accessibility click reports; false (the default) makes every tap a real touch. */
     var clickWorks = false

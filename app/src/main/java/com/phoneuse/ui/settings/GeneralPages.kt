@@ -1,9 +1,14 @@
 package com.phoneuse.ui.settings
 
+import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.runtime.LaunchedEffect
@@ -18,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
@@ -143,8 +149,30 @@ internal fun VoicePage(settings: SettingsStore, onBack: () -> Unit, modifier: Mo
     val dictationWait by settings.dictationWaitSeconds.collectAsState(SettingsStore.DEFAULT_DICTATION_WAIT_SECONDS)
     val voiceAutoSend by settings.voiceAutoSend.collectAsState(true)
     val readAloud by settings.readAloud.collectAsState(false)
+    val groqKey by settings.groqApiKey.collectAsState("")
+    val useGroqWhisper by settings.useGroqWhisper.collectAsState(false)
     var choice by remember { mutableStateOf<Choice?>(null) }
+    var groqKeyDialog by remember { mutableStateOf(false) }
     SettingsPage(tr("Voice", "음성"), onBack, modifier) {
+        Section(tr("Groq Whisper", "Groq Whisper"))
+        Group {
+            SwitchRow(
+                PuIcons.Bolt,
+                tr("Use Groq Whisper (whisper-large-v3-turbo)", "Groq Whisper 사용 (whisper-large-v3-turbo)"),
+                tr("Records 16 kHz audio with ~1.2s silence detection and transcribes via Groq", "16 kHz로 녹음하고 약 1.2초 무음을 감지해 Groq로 빠르게 변환해요"),
+                useGroqWhisper,
+                first = true,
+                anchor = "voice.groqToggle",
+            ) { v -> scope.launch { settings.setUseGroqWhisper(v) } }
+            NavRow(
+                PuIcons.Lock,
+                tr("Groq API key", "Groq API 키"),
+                if (groqKey.isBlank()) tr("Not set", "설정 안 됨") else maskKey(groqKey),
+                onClick = { groqKeyDialog = true },
+                mono = groqKey.isNotBlank(),
+                anchor = "voice.groqKey",
+            )
+        }
         Section(tr("Speaking to it", "말로 부탁하기"))
         Group {
             NavRow(PuIcons.Mic, tr("Speak by voice", "음성으로 말하기"), label(VOICE_LABELS, voice), onClick = { choice = Choice.VOICE }, first = true, anchor = "voice.language")
@@ -156,6 +184,14 @@ internal fun VoicePage(settings: SettingsStore, onBack: () -> Unit, modifier: Mo
             SwitchRow(PuIcons.Chat, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud, first = true, anchor = "voice.readAloud") { v -> scope.launch { settings.setReadAloud(v) } }
         }
     }
+    if (groqKeyDialog) {
+        GroqKeyDialog(
+            initialKey = groqKey,
+            onSave = { key -> scope.launch { settings.setGroqApiKey(key) } },
+            onClear = { scope.launch { settings.setGroqApiKey("") } },
+            onDismiss = { groqKeyDialog = false },
+        )
+    }
     when (choice) {
         Choice.VOICE -> ChoiceDialog(tr("Speak by voice", "음성으로 말하기"), VOICE_LABELS, voice, { choice = null }) { v -> scope.launch { settings.setVoiceLanguage(v) } }
         Choice.DICTATION_WAIT -> ChoiceDialog(
@@ -163,6 +199,70 @@ internal fun VoicePage(settings: SettingsStore, onBack: () -> Unit, modifier: Mo
             note = tr("How long the mic waits for your first word. In the chat box and the floating panel it also waits this long through a pause.", "마이크가 첫마디를 기다리는 시간이에요. 채팅 입력창과 플로팅 패널에서는 말하다 멈췄을 때도 이만큼 기다려요."),
         ) { seconds -> scope.launch { settings.setDictationWaitSeconds(seconds) } }
         else -> Unit
+    }
+}
+
+@Composable
+private fun GroqKeyDialog(
+    initialKey: String,
+    onSave: (String) -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var draft by remember { mutableStateOf("") }
+    PuDialog(
+        title = tr("Groq API key", "Groq API 키"),
+        onDismiss = onDismiss,
+        confirm = tr("Save", "저장"),
+        onConfirm = {
+            val entered = draft.trim()
+            if (entered.isNotEmpty()) {
+                onSave(entered)
+                onDismiss()
+            }
+        },
+        confirmEnabled = draft.isNotBlank(),
+    ) {
+        BodyText(
+            tr(
+                "Enter or paste your Groq API key. It is stored encrypted in Android Keystore and never logged.",
+                "Groq API 키를 입력하거나 붙여넣어 주세요. Android Keystore에 암호화해 저장하며 로그에 남기지 않아요.",
+            ),
+            Modifier.padding(bottom = 10.dp),
+            pu.textSub,
+        )
+        if (initialKey.isNotBlank()) {
+            SmallBody(tr("Current key: ", "현재 키: ") + maskKey(initialKey))
+            Spacer(Modifier.height(8.dp))
+        }
+        FieldBox(
+            value = draft,
+            onChange = { draft = it },
+            placeholder = "gsk_…",
+            label = tr("Groq API key", "Groq API 키"),
+            secret = true,
+            fill = pu.sunken,
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            ChipButton(tr("Paste", "붙여넣기"), {
+                val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()?.let { draft = it }
+            })
+            if (initialKey.isNotBlank() || draft.isNotBlank()) {
+                ChipButton(
+                    tr("Clear", "지우기"),
+                    {
+                        onClear()
+                        onDismiss()
+                    },
+                    kind = ChipKind.DANGER,
+                )
+            }
+        }
     }
 }
 

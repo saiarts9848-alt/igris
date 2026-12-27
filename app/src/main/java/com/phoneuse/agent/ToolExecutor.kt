@@ -19,6 +19,7 @@ import com.phoneuse.screen.CoordinateRangeException
 import com.phoneuse.screen.CoordinateSpace
 import com.phoneuse.screen.ImageSize
 import com.phoneuse.screen.ScreenSnapshot
+import com.phoneuse.screen.SetOfMark
 import com.phoneuse.screen.TreeCompressor
 import com.phoneuse.screen.UiNode
 import kotlinx.coroutines.CancellationException
@@ -599,19 +600,24 @@ class ToolExecutor(
                     val result = runStep(name, args, current, targetCheck = context.targetCheck,
                         onPartial = context::recordFact) ?: return cancelled()
                     context.recordFact(dispatchedFact(name))
-                    val clickedAt = clickFallback
+                    val fallback = clickFallback
                     val baseline = actedOn ?: current
+                    if (fallback != null && baseline != null) {
+                        // An app may report an accessibility click as done and do nothing: wait briefly, probe once,
+                        // and touch the live bounds center for real once, before running settled() once.
+                        val rev = device.screenRevision()
+                        device.awaitScreenChange(rev, CLICK_VERIFY_MS)
+                        val probe = readNow()
+                        if (ScreenJournal.exactPrint(probe) == ScreenJournal.exactPrint(baseline) &&
+                            actionSession == device.interruptions() && steering?.pending() != true
+                        ) {
+                            val (fx, fy) = liveTapPoint(fallback.target, fallback.screen)
+                            device.tap(fx, fy)
+                        }
+                    }
                     var settled = settled(result, name, baseline)
                     if (unchanged(settled, baseline)) {
-                        // An app may report a click as done and do nothing: touch the same spot for real, once. A slow
-                        // app may still answer after the quick settle, so it looks once more before touching.
-                        if (clickedAt != null) {
-                            settled = settled(result, baseline = baseline)
-                            if (unchanged(settled, baseline) && steering?.pending() != true && device.tap(clickedAt.first, clickedAt.second)) {
-                                settled = settled(result, name, baseline)
-                            }
-                        }
-                        if (unchanged(settled, baseline)) settled = settled.copy(output = NO_CHANGE_HEAD.replace("%s", result) + settled.output.removePrefix(result))
+                        settled = settled.copy(output = NO_CHANGE_HEAD.replace("%s", result) + settled.output.removePrefix(result))
                     }
                     trail?.let { history ->
                         val observed = settled.screen?.takeIf { canDescribeScreen(settled) && planScreen(it, planSession()) }
@@ -687,11 +693,46 @@ class ToolExecutor(
         node.editable || node.password || node.className?.endsWith("EditText") == true || isPasswordField(node) ||
             isSensitiveField(node) || node.children.any(::containsPrivateField)
 
+    private class ClickFallback(val target: Target, val screen: CompressedScreen)
+
     /**
      * Where the last step clicked an element through accessibility without a real touch, when nothing had to be
      * confirmed for it; null otherwise. A click the app reports as done but ignores is touched here once more.
      */
-    private var clickFallback: Pair<Int, Int>? = null
+    private var clickFallback: ClickFallback? = null
+
+    private suspend fun liveTapPoint(target: Target, screen: CompressedScreen): Pair<Int, Int> {
+        val index = target.index ?: return target.x to target.y
+        val node = screen.elements[index] ?: return target.x to target.y
+        val live = device.liveBounds(node)
+        val b = if (!live.isEmpty && live != node.bounds) {
+            val clipped = Bounds(
+                maxOf(live.left, 0),
+                maxOf(live.top, 0),
+                minOf(live.right, screen.displayWidth),
+                minOf(live.bottom, screen.displayHeight),
+            )
+            if (clipped.isEmpty) {
+                screen.touchable(index)
+            } else {
+                val uncovered = node.uncovered
+                if (uncovered != null) {
+                    val safe = Bounds(
+                        maxOf(clipped.left, uncovered.left),
+                        maxOf(clipped.top, uncovered.top),
+                        minOf(clipped.right, uncovered.right),
+                        minOf(clipped.bottom, uncovered.bottom),
+                    )
+                    if (!safe.isEmpty) safe else clipped
+                } else {
+                    clipped
+                }
+            }
+        } else {
+            screen.touchable(index)
+        }
+        return b.centerX to b.centerY
+    }
 
     /** True when [result] shows exactly the screen [baseline] showed: not even a number moved. */
     private fun unchanged(result: ToolResult, baseline: CompressedScreen?): Boolean {
@@ -731,7 +772,8 @@ class ToolExecutor(
                 val initial = liveTarget(args, seen, before)
                 if (targetCheck != null && (initial.index == null || targetCheck(before) != initial.index)) throw StaleTarget(before)
                 val atPoint = args.int("index") == null
-                if (atPoint) checkPoint(initial.x, initial.y, need(aimed), before, harmless = RiskDeclaration.parse(args).category == null)
+                val riskNone = RiskDeclaration.parse(args).category == null
+                if (atPoint) checkPoint(initial.x, initial.y, need(aimed), before, harmless = riskNone)
                 val gate = allowed(tool, initial.index, before, args)
                 if (gate == Gate.DENIED) return null
                 // A confirmation already re-read the screen. A change while the card was up precedes the tap.
@@ -758,6 +800,7 @@ class ToolExecutor(
                 // (works under the touch blocker), with a real touch when it cannot be.
                 val long = tool == "long_press"
                 checkInstruction()
+                var usedClickMenu = false
                 val clicked = !atPoint && t.index?.takeUnless { visionOnly }?.let { index ->
                     val node = now.elements[index] ?: return@let false
                     // A moving layout can put a different row under the previous coordinates.
@@ -765,14 +808,22 @@ class ToolExecutor(
                     val direct = node.clickable && node.checkable && !node.editable && !node.password &&
                         !systemWindow(node.windowId) && node.enabled && node.visibleToUser && !node.covered
                     if (!long && targetCheck != null && gate == Gate.PASSED &&
-                        (direct || (RiskDeclaration.parse(args).category == null && menuTarget(now, index)))) device.clickMenu(node)
-                    else device.click(node, long)
+                        (direct || (riskNone && menuTarget(now, index)))) {
+                        usedClickMenu = true
+                        device.clickMenu(node)
+                    } else device.click(node, long)
                 } == true
-                val (x, y) = if (atPoint) offEdge(t, now) else t.x to t.y
-                // Never a second touch on something the user confirmed: that could send or pay twice.
-                if (clicked && !long && gate == Gate.PASSED && targetCheck == null) clickFallback = x to y
-                if (!clicked) checkInstruction()
-                val ok = clicked || if (long) device.longPress(x, y) else device.tap(x, y)
+                // Never a second touch on anything risky (even if user_authorized skipped confirmation) or confirmed.
+                if (clicked && !long && gate == Gate.PASSED && riskNone && targetCheck == null && !usedClickMenu) {
+                    clickFallback = ClickFallback(t, now)
+                }
+                val ok = if (clicked) {
+                    true
+                } else {
+                    checkInstruction()
+                    val (x, y) = if (atPoint) offEdge(t, now) else liveTapPoint(t, now)
+                    if (long) device.longPress(x, y) else device.tap(x, y)
+                }
                 if (!ok) throw StepFail("$tool failed")
                 tappedIndex = t.index
             }
@@ -1444,25 +1495,20 @@ class ToolExecutor(
                     lines += "$n. $tool: CANCELLED by user"
                     break
                 }
-                val clickedAt = clickFallback
+                val fallback = clickFallback
                 val baseline = actedOn ?: working
                 var stepResult = result
-                if (clickedAt != null) {
-                    // An app may report an accessibility click as done and do nothing: settle, check once more,
-                    // and touch the same spot for real once. Confirmed taps never set clickFallback.
-                    val firstCheck = refresh(afterTool = tool, baseline = baseline)
-                    if (ScreenJournal.exactPrint(firstCheck) == ScreenJournal.exactPrint(baseline)) {
-                        val secondCheck = refresh(baseline = baseline)
-                        if (ScreenJournal.exactPrint(secondCheck) == ScreenJournal.exactPrint(baseline) &&
-                            steering?.pending() != true && device.tap(clickedAt.first, clickedAt.second)
-                        ) {
-                            actedOn = secondCheck
-                            stepResult = "$result (touch fallback)"
-                        } else {
-                            actedOn = secondCheck
-                        }
-                    } else {
-                        actedOn = firstCheck
+                if (fallback != null) {
+                    // An app may report an accessibility click as done and do nothing: wait briefly, probe once,
+                    // and touch the live bounds center for real once. Confirmed taps never set clickFallback.
+                    val rev = device.screenRevision()
+                    device.awaitScreenChange(rev, CLICK_VERIFY_MS)
+                    val probe = readNow()
+                    if (ScreenJournal.exactPrint(probe) == ScreenJournal.exactPrint(baseline) &&
+                        actionSession == device.interruptions() && steering?.pending() != true
+                    ) {
+                        val (fx, fy) = liveTapPoint(fallback.target, fallback.screen)
+                        if (device.tap(fx, fy)) stepResult = "$result (touch fallback)"
                     }
                 }
                 lines += "$n. $tool: $stepResult"
@@ -1768,7 +1814,11 @@ class ToolExecutor(
     private fun shown(prefix: String, screen: CompressedScreen, image: Screenshot?): ToolResult {
         val size = image?.size ?: vision.limits.fit(screen.displayWidth, screen.displayHeight)
         val shown = screen.shownIn(CoordinateSpace(vision.format, size, ImageSize(screen.displayWidth, screen.displayHeight)))
-        return ToolResult(prefix + shown.shownText, shown, image?.jpeg, null, fact = ActionFact.Read)
+        val jpeg = image?.let { shot ->
+            val boxes = SetOfMark.boxes(shown, shot.size)
+            device.annotateScreenshot(shot.jpeg, shot.size, boxes)
+        }
+        return ToolResult(prefix + shown.shownText, shown, jpeg, null, fact = ActionFact.Read)
     }
 
     /** OpenAI's image `detail` for this run's screenshots, or null. */
@@ -1955,6 +2005,8 @@ class ToolExecutor(
         /** Minimum elements and labeled controls required for tree-first screenshot skipping. */
         internal const val TREE_FIRST_MIN_ELEMENTS = 4
         internal const val TREE_FIRST_MIN_LABELED = 4
+        /** Wait window after ACTION_CLICK returns true before probing whether a real touch fallback is needed. */
+        internal const val CLICK_VERIFY_MS = 400L
 
         /**
          * The element labelled [label] on [screen]: an exact label (ignoring case and spacing) before one that

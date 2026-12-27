@@ -192,7 +192,8 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
 
     /**
      * Finds the live node for [node]: by window id + child path (the same element, even if it moved), else the
-     * deepest node of the same class and about the same size at its position (see [NodeMatch]); null if none.
+     * deepest node of the same class and about the same size at its position, else a unique matching element
+     * anywhere in the window whose path and position both shifted (see [NodeMatch]); null if none.
      */
     fun resolve(node: UiNode): AccessibilityNodeInfo? {
         val window = service.windows.firstOrNull { it.id == node.windowId } ?: return null
@@ -203,7 +204,8 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
             if (cur == null) break
         }
         if (cur != null && matchesAtPath(cur, node)) return cur
-        return findByPosition(root, node, 0, MAX_SEARCH_DEPTH)?.first
+        findByPosition(root, node, 0, MAX_SEARCH_DEPTH)?.first?.let { return it }
+        return findUniqueMoved(root, node, MAX_SEARCH_DEPTH)
     }
 
     private fun boundsOf(n: AccessibilityNodeInfo): Bounds {
@@ -235,6 +237,34 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
             if (best == null || found.second > best.second) best = found
         }
         return best
+    }
+
+    /** 3rd pass: a unique visible node matching [NodeMatch.uniqueMoved] when both path and coordinates shifted. */
+    private fun findUniqueMoved(root: AccessibilityNodeInfo, node: UiNode, maxDepth: Int): AccessibilityNodeInfo? {
+        val matches = ArrayList<AccessibilityNodeInfo>(2)
+        fun visit(n: AccessibilityNodeInfo, depth: Int) {
+            if (matches.size > 1) return
+            if (n.isVisibleToUser && NodeMatch.uniqueMoved(
+                    node,
+                    n.className?.toString(),
+                    n.viewIdResourceName,
+                    n.text?.toString(),
+                    n.contentDescription?.toString(),
+                    boundsOf(n),
+                )
+            ) {
+                matches.add(n)
+                if (matches.size > 1) return
+            }
+            if (depth >= maxDepth) return
+            for (i in 0 until n.childCount) {
+                val c = n.getChild(i) ?: continue
+                visit(c, depth + 1)
+                if (matches.size > 1) return
+            }
+        }
+        visit(root, 0)
+        return matches.singleOrNull()
     }
 
     companion object {

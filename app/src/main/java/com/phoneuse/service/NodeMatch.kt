@@ -35,4 +35,20 @@ internal object NodeMatch {
             abs((b.right - b.left) - (e.right - e.left)) <= SIZE_SLACK &&
             abs((b.bottom - b.top) - (e.bottom - e.top)) <= SIZE_SLACK
     }
+
+    /**
+     * A moved element whose path and position both shifted (a banner inserted above, a small scroll): the same
+     * class, at least one non-blank identifying key (viewId, text, contentDescription) matching identically, and
+     * the same size within [SIZE_SLACK]. Callers must require a unique match across the window.
+     */
+    fun uniqueMoved(expected: UiNode, cls: String?, viewId: String?, text: String?, desc: String?, b: Bounds): Boolean {
+        if (expected.className != null && cls != expected.className) return false
+        val e = expected.bounds
+        if (abs((b.right - b.left) - (e.right - e.left)) > SIZE_SLACK ||
+            abs((b.bottom - b.top) - (e.bottom - e.top)) > SIZE_SLACK
+        ) return false
+        val keys = listOf(expected.viewId to viewId, expected.text to text, expected.contentDescription to desc)
+        if (keys.none { (want, _) -> !want.isNullOrBlank() }) return false
+        return keys.all { (want, got) -> want == null || want == got }
+    }
 }

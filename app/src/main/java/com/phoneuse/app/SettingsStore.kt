@@ -68,6 +68,22 @@ class SettingsStore internal constructor(
         .onStart { migratePlaintextApiKey() }
         .map { prefs -> prefs[secretKey(KEY_API)]?.let { openSecret(it) } ?: "" }
 
+    /** Groq API key for Whisper transcription (encrypted in SecretBox); empty when none is saved. */
+    val groqApiKey: Flow<String> = store.data.map { prefs ->
+        prefs[secretKey(KEY_GROQ)]?.let { openSecret(it) } ?: ""
+    }
+
+    /** Whether Groq Whisper (`whisper-large-v3-turbo`) is enabled; defaults ON when a Groq key is present. */
+    val useGroqWhisper: Flow<Boolean> = store.data.map { prefs ->
+        prefs[USE_GROQ_WHISPER]
+            ?: (prefs[secretKey(KEY_GROQ)]?.let { openSecret(it) }?.isNotBlank() == true)
+    }
+
+    /** Gemini Live WebSocket model preset (`gemini-live-1` or `gemini-4-live`). */
+    val liveModel: Flow<String> = store.data.map { prefs ->
+        prefs[LIVE_MODEL]?.takeIf { it in LIVE_MODELS } ?: DEFAULT_LIVE_MODEL
+    }
+
     /** The chosen model of the chosen provider (each provider keeps its own, see [ModelProviders]). */
     val model: Flow<String> = store.data.map { ModelProviders.chosenModel(it, modeOf(it)) }
 
@@ -307,6 +323,36 @@ class SettingsStore internal constructor(
         store.edit { it.remove(LEGACY_API_KEY) }
     }
 
+    /** Saves the Groq API key into SecretBox; blank deletes the key and resets [useGroqWhisper] to default. */
+    suspend fun setGroqApiKey(v: String) {
+        val key = v.trim()
+        val sealed = key.takeIf { it.isNotEmpty() }?.let { sealSecret(it) }
+        store.edit { prefs ->
+            if (sealed == null) {
+                prefs.remove(secretKey(KEY_GROQ))
+                prefs.remove(USE_GROQ_WHISPER)
+            } else {
+                prefs[secretKey(KEY_GROQ)] = sealed
+            }
+        }
+    }
+
+    suspend fun setUseGroqWhisper(v: Boolean) {
+        store.edit { it[USE_GROQ_WHISPER] = v }
+    }
+
+    /** Returns the trimmed Groq API key iff Groq Whisper is enabled and a non-blank key is stored, else null. */
+    suspend fun groqWhisperKeyIfActive(): String? {
+        if (!useGroqWhisper.first()) return null
+        return groqApiKey.first().trim().ifEmpty { null }
+    }
+
+    suspend fun setLiveModel(model: String) {
+        val chosen = model.trim()
+        if (chosen !in LIVE_MODELS) return
+        store.edit { it[LIVE_MODEL] = chosen }
+    }
+
     /** Keeps [v] as the chosen model, also when it is today's newest; empty = back to [setModelAuto]. */
     suspend fun setModel(v: String, mode: AuthMode? = null) {
         store.edit { prefs ->
@@ -466,6 +512,9 @@ class SettingsStore internal constructor(
          */
         const val REASONING_EFFORT = "low"
         const val KEY_API = "api_key"
+        const val KEY_GROQ = "groq_api_key"
+        const val DEFAULT_LIVE_MODEL = "gemini-live-1"
+        val LIVE_MODELS = setOf("gemini-live-1", "gemini-4-live")
         /** Sign in with ChatGPT plan usage: the sign-in, each account's registration and this install's host id. */
         const val KEY_PLAN_TOKENS = "chatgpt_plan_tokens"
         const val KEY_PLAN_REGISTRATIONS = "chatgpt_plan_registrations"
@@ -528,6 +577,8 @@ class SettingsStore internal constructor(
         private val TREE_FIRST = booleanPreferencesKey("tree_first_screenshots")
         private val READ_ALOUD = booleanPreferencesKey("read_aloud")
         private val GEMINI_LIVE = booleanPreferencesKey("experimental_gemini_live")
+        private val USE_GROQ_WHISPER = booleanPreferencesKey("use_groq_whisper")
+        private val LIVE_MODEL = stringPreferencesKey("gemini_live_model")
 
         private inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =
             name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

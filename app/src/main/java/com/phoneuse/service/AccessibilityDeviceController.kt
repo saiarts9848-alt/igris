@@ -6,8 +6,13 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.Typeface
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Bundle
@@ -24,6 +29,8 @@ import com.phoneuse.agent.DeviceController
 import com.phoneuse.agent.GlobalAction
 import com.phoneuse.agent.Screenshot
 import com.phoneuse.screen.ImageLimits
+import com.phoneuse.screen.ImageSize
+import com.phoneuse.screen.MarkBox
 import com.phoneuse.agent.TwoFingerGesture
 import com.phoneuse.agent.ServiceUnavailableException
 import com.phoneuse.overlay.HandoffControls
@@ -243,6 +250,131 @@ class AccessibilityDeviceController(
         return Screenshot(out.toByteArray(), size)
     }
 
+    override fun annotateScreenshot(jpeg: ByteArray, size: ImageSize, boxes: List<MarkBox>): ByteArray {
+        if (boxes.isEmpty()) return jpeg
+        val opts = BitmapFactory.Options().apply {
+            inMutable = true
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, opts) ?: return jpeg
+        val bitmap = if (decoded.isMutable && decoded.config == Bitmap.Config.ARGB_8888) {
+            decoded
+        } else {
+            val copy = decoded.copy(Bitmap.Config.ARGB_8888, true)
+            decoded.recycle()
+            copy ?: return jpeg
+        }
+        return try {
+            drawSetOfMark(bitmap, size, boxes)
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, SOM_JPEG_QUALITY, out)
+            out.toByteArray()
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private fun drawSetOfMark(bitmap: Bitmap, size: ImageSize, boxes: List<MarkBox>) {
+        val canvas = Canvas(bitmap)
+        val sx = if (size.width > 0) bitmap.width.toFloat() / size.width else 1f
+        val sy = if (size.height > 0) bitmap.height.toFloat() / size.height else 1f
+        val strokePx = maxOf(2f, bitmap.width / 360f)
+        val haloPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokePx + 2f
+            color = Color.argb(200, 255, 255, 255)
+        }
+        val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = strokePx
+        }
+        val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.FILL
+        }
+        val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = (bitmap.width / 38f).coerceIn(13f, 24f)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        val fm = textPaint.fontMetrics
+        val padH = (textPaint.textSize * 0.25f).coerceAtLeast(3f)
+        val padV = (textPaint.textSize * 0.12f).coerceAtLeast(2f)
+        val textHeight = fm.descent - fm.ascent
+        val placedBadges = ArrayList<Rect>(boxes.size)
+
+        for (box in boxes) {
+            val l = (box.left * sx).coerceIn(0f, bitmap.width.toFloat())
+            val t = (box.top * sy).coerceIn(0f, bitmap.height.toFloat())
+            val r = (box.right * sx).coerceIn(0f, bitmap.width.toFloat())
+            val b = (box.bottom * sy).coerceIn(0f, bitmap.height.toFloat())
+            if (r <= l || b <= t) continue
+
+            val color = SOM_PALETTE[(box.index - 1).coerceAtLeast(0) % SOM_PALETTE.size]
+            canvas.drawRect(l, t, r, b, haloPaint)
+            boxPaint.color = color
+            canvas.drawRect(l, t, r, b, boxPaint)
+
+            val label = "[${box.index}]"
+            val textW = textPaint.measureText(label)
+            val badgeW = (textW + padH * 2f).toInt().coerceAtLeast(1)
+            val badgeH = (textHeight + padV * 2f).toInt().coerceAtLeast(1)
+            val badgeRect = placeBadge(
+                l.toInt(), t.toInt(), r.toInt(), b.toInt(),
+                badgeW, badgeH, bitmap.width, bitmap.height, placedBadges,
+            )
+            placedBadges.add(badgeRect)
+
+            badgePaint.color = color
+            canvas.drawRect(badgeRect, badgePaint)
+            canvas.drawText(
+                label,
+                badgeRect.left + padH,
+                badgeRect.top + padV - fm.ascent,
+                textPaint,
+            )
+        }
+    }
+
+    private fun placeBadge(
+        l: Int, t: Int, r: Int, b: Int,
+        w: Int, h: Int,
+        maxW: Int, maxH: Int,
+        placed: List<Rect>,
+    ): Rect {
+        val candidates = arrayOf(
+            l to (t - h),
+            l to t,
+            (r - w) to (t - h),
+            (r - w) to t,
+            l to b,
+            l to (b - h),
+        )
+        var fallback: Rect? = null
+        for ((cx, cy) in candidates) {
+            val x = cx.coerceIn(0, (maxW - w).coerceAtLeast(0))
+            val y = cy.coerceIn(0, (maxH - h).coerceAtLeast(0))
+            val candidate = Rect(x, y, x + w, y + h)
+            if (fallback == null) fallback = candidate
+            if (placed.none { Rect.intersects(it, candidate) }) return candidate
+        }
+        return fallback ?: Rect(0, 0, w, h)
+    }
+
+    private fun clipToDisplay(b: Bounds, d: Rect): Bounds? {
+        if (b.isEmpty) return null
+        val c = Bounds(maxOf(b.left, 0), maxOf(b.top, 0), minOf(b.right, d.width()), minOf(b.bottom, d.height()))
+        return if (c.isEmpty) null else c
+    }
+
+    override suspend fun liveBounds(node: UiNode): Bounds {
+        val s = service()
+        val live = AccessibilityTreeReader(s).resolve(node) ?: return node.bounds
+        if (!live.refresh() || !live.isVisibleToUser) return node.bounds
+        val r = Rect()
+        live.getBoundsInScreen(r)
+        return clipToDisplay(Bounds(r.left, r.top, r.right, r.bottom), displayBounds(s)) ?: node.bounds
+    }
+
     private sealed interface ShotResult {
         class Ok(val bitmap: Bitmap) : ShotResult
         data object Allowed : ShotResult
@@ -323,14 +455,21 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun click(node: UiNode, long: Boolean): Boolean {
-        val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
+        val s = service()
+        val live = AccessibilityTreeReader(s).resolve(node) ?: return false
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         var cur: AccessibilityNodeInfo? = live
         for (depth in 0..CLICK_PARENT_DEPTH) {
             val n = cur ?: return false
             if (n.isEnabled && (if (long) n.isLongClickable else n.isClickable)) {
                 if (!n.isVisibleToUser) return false
-                overlay?.showTouch(node.bounds.centerX, node.bounds.centerY, long = long)
+                val display = displayBounds(s)
+                val r = Rect()
+                if (live.refresh()) live.getBoundsInScreen(r)
+                val touchBounds = clipToDisplay(Bounds(r.left, r.top, r.right, r.bottom), display)
+                    ?: clipToDisplay(node.bounds, display)
+                    ?: node.bounds
+                overlay?.showTouch(touchBounds.centerX, touchBounds.centerY, long = long)
                 return n.performAction(action)
             }
             cur = n.parent
@@ -829,6 +968,15 @@ class AccessibilityDeviceController(
 
         const val GESTURE_SLACK_MS = 2000L
         const val SCREENSHOT_TIMEOUT_MS = 3000L
+        const val SOM_JPEG_QUALITY = 60
+        val SOM_PALETTE = intArrayOf(
+            Color.rgb(211, 47, 47),   // Red
+            Color.rgb(21, 101, 192),  // Blue
+            Color.rgb(46, 125, 50),   // Green
+            Color.rgb(106, 27, 154),  // Purple
+            Color.rgb(0, 105, 92),    // Teal
+            Color.rgb(191, 54, 12),   // Deep Orange
+        )
         val SHOT_EXECUTOR: java.util.concurrent.Executor = Dispatchers.Default.asExecutor()
     }
 }

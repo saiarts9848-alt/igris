@@ -80,6 +80,7 @@ class LiveService : Service() {
             val settings = AppGraph.settings
             val keys = settings.geminiKeys()
             check(keys.isNotEmpty())
+            val liveModel = settings.liveModel.first()
             val primaryKey = keys.first()
             launch {
                 while (available()) delay(200)
@@ -89,38 +90,51 @@ class LiveService : Service() {
                 settings.providerKey(AuthMode.GEMINI).first { it != primaryKey }
                 job?.cancel()
             }
-            val screen = LiveScreen(access.controller, panel, ::available) {
-                withContext(Dispatchers.Main.immediate) { overlay.isInDock(it.x, it.y) }
-            }
+            val screen = LiveScreen(
+                device = access.controller,
+                panel = panel,
+                unlocked = ::available,
+                covered = { withContext(Dispatchers.Main.immediate) { overlay.isInDock(it.x, it.y) } },
+            )
             val audio = LiveAudio()
             withContext(Dispatchers.Default) {
                 var lastError: Exception? = null
                 for (key in keys) {
                     try {
-                        connectLive(AppGraph.http, key, panel.control, object : LivePeer {
-                            override suspend fun stream(send: (String) -> Unit) = coroutineScope {
-                                launch {
-                                    panel.mic.collectLatest { enabled ->
-                                        if (enabled) audio.record { send(LiveProtocol.media(it, false)) }
-                                        else send(LiveProtocol.AUDIO_END)
+                        connectLive(
+                            AppGraph.http,
+                            key,
+                            panel.control,
+                            object : LivePeer {
+                                override suspend fun stream(send: (String) -> Unit) = coroutineScope {
+                                    launch {
+                                        panel.mic.collectLatest { enabled ->
+                                            if (enabled) audio.record { send(LiveProtocol.media(it, false)) }
+                                            else send(LiveProtocol.AUDIO_END)
+                                        }
+                                    }
+                                    launch {
+                                        for (text in panel.instructions) send(LiveProtocol.text(text))
+                                    }
+                                    launch { audio.playback() }
+                                    while (isActive) {
+                                        screen.frame { send(LiveProtocol.media(it, true)) }
+                                        delay(1000)
                                     }
                                 }
-                                launch {
-                                    for (text in panel.instructions) send(LiveProtocol.text(text))
+                                override fun play(pcm: ByteArray) = audio.enqueue(pcm)
+                                override fun interrupt() {
+                                    audio.interrupt()
+                                    panel.pointer.value = null
                                 }
-                                launch { audio.playback() }
-                                while (isActive) {
-                                    screen.frame { send(LiveProtocol.media(it, true)) }
-                                    delay(1000)
+                                override fun onTurnBoundary(interrupted: Boolean, turnComplete: Boolean, generationComplete: Boolean) {
+                                    audio.onServerTurnBoundary(interrupted, turnComplete, generationComplete)
+                                    if (interrupted) panel.pointer.value = null
                                 }
-                            }
-                            override fun play(pcm: ByteArray) = audio.enqueue(pcm)
-                            override fun interrupt() {
-                                audio.interrupt()
-                                panel.pointer.value = null
-                            }
-                            override suspend fun perform(call: LiveCall) = screen.perform(call)
-                        })
+                                override suspend fun perform(call: LiveCall) = screen.perform(call)
+                            },
+                            model = liveModel,
+                        )
                         lastError = null
                         break
                     } catch (e: CancellationException) {

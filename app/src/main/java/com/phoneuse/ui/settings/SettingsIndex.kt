@@ -84,6 +84,8 @@ object SettingsIndex {
         SettingEntry("notify.quiet", SettingsDest.NOTIFICATIONS, "Quiet hours", "방해하지 않는 시간", listOf("do not disturb", "방해 금지", "night", "밤")),
         SettingEntry("notify.system", SettingsDest.NOTIFICATIONS, "Notification settings", "알림 설정", listOf("sound", "소리", "vibration", "진동")),
         // Voice
+        SettingEntry("voice.groqToggle", SettingsDest.VOICE, "Use Groq Whisper (whisper-large-v3-turbo)", "Groq Whisper 사용 (whisper-large-v3-turbo)", listOf("groq", "whisper", "stt", "voice", "음성 인식")),
+        SettingEntry("voice.groqKey", SettingsDest.VOICE, "Groq API key", "Groq API 키", listOf("groq", "whisper", "api key", "키")),
         SettingEntry("voice.language", SettingsDest.VOICE, "Speak by voice", "음성으로 말하기", listOf("language", "언어", "dictation", "받아쓰기")),
         SettingEntry("voice.wait", SettingsDest.VOICE, "Dictation wait time", "받아쓰기 대기 시간", listOf("pause", "mic", "마이크")),
         SettingEntry("voice.autoSend", SettingsDest.VOICE, "Auto-send voice prompts", "음성 요청 자동 전송", listOf("voice", "hands-free", "auto send", "자동 전송", "음성")),

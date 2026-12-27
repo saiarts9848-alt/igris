@@ -1,15 +1,23 @@
 package com.phoneuse.live
 
+import com.phoneuse.agent.AppInfo
 import com.phoneuse.agent.FakeDeviceController
+import com.phoneuse.agent.FakeUserGate
+import com.phoneuse.i18n.Lang
+import com.phoneuse.risk.RiskCategory
 import com.phoneuse.screen.Bounds
+import com.phoneuse.screen.ImageLimits
 import com.phoneuse.screen.ScreenSnapshot
 import com.phoneuse.screen.UiNode
+import com.phoneuse.skydive.InputVisual
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.*
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 
 class LiveScreenTest {
@@ -19,6 +27,16 @@ class LiveScreenTest {
     private val panel = LivePanel(true)
     private val screen = LiveScreen(device, panel, { true }, { false })
     private val tap = LiveCall("a", "tap", buildJsonObject { put("x", 500); put("y", 500) })
+
+    private var wasKorean = false
+
+    @Before fun setUp() {
+        wasKorean = Lang.korean
+    }
+
+    @After fun tearDown() {
+        Lang.korean = wasKorean
+    }
 
     @Test fun limitsAndArguments() {
         assertNull(tap.validate(false, 1000, 2000))
@@ -30,6 +48,27 @@ class LiveScreenTest {
         val step = type.validate(true, 1080, 2400)!!
         assertEquals(Pixel(1079, 0), step.preview.start)
         assertEquals(setOf("x", "y", "text", "risk"), Json.parseToJsonElement(step.request!!.argumentsJson).jsonObject.keys)
+    }
+
+    @Test fun validatesScrollHomeBackOpenAppAndTypeAlias() {
+        val typeAlias = LiveCall("t", "type", buildJsonObject {
+            put("x", 500); put("y", 500); put("text", "hello"); put("submit", true); put("risk", "none")
+        }).validate(true, 1000, 2000)!!
+        assertEquals("type_text", typeAlias.request!!.name)
+        assertEquals(setOf("x", "y", "text", "risk"), Json.parseToJsonElement(typeAlias.request.argumentsJson).jsonObject.keys)
+
+        val scroll = LiveCall("s", "scroll", buildJsonObject { put("direction", "down") }).validate(true, 1000, 2000)!!
+        assertEquals("scroll", scroll.request!!.name)
+        assertNull(LiveCall("s2", "scroll", buildJsonObject { put("direction", "diagonal") }).validate(true, 1000, 2000))
+        assertNull(LiveCall("s3", "scroll", buildJsonObject { put("direction", "up"); put("x", 1001); put("y", 10) }).validate(true, 1000, 2000))
+
+        val home = LiveCall("h", "home", JsonObject(emptyMap())).validate(true, 1000, 2000)!!
+        assertEquals("press_key", home.request!!.name)
+        assertEquals("home", Json.parseToJsonElement(home.request.argumentsJson).jsonObject.getValue("key").jsonPrimitive.content)
+
+        val open = LiveCall("o", "open_app", buildJsonObject { put("name", "Settings") }).validate(true, 1000, 2000)!!
+        assertEquals("open_app", open.request!!.name)
+        assertNull(LiveCall("o2", "open_app", buildJsonObject { put("name", " ") }).validate(true, 1000, 2000))
     }
 
     @Test fun guideHighlightsWithoutActing() = runTest {
@@ -114,5 +153,57 @@ class LiveScreenTest {
         panel.proposal.filterNotNull().first().decision.complete(true)
         assertTrue(action.await().startsWith("Blocked"))
         assertFalse(device.calls.any { it.startsWith("tap") })
+    }
+
+    @Test fun unconfirmedLiveModeRunsNoneRiskWithTapVisualAndRequiresConfirmForMoney() = runTest {
+        val gate = FakeUserGate()
+        val visuals = mutableListOf<InputVisual>()
+        var syntheticTouches = 0
+        device.apps = listOf(AppInfo("com.android.settings", "Settings"))
+        val live = LiveScreen(
+            device = device,
+            panel = panel,
+            unlocked = { true },
+            covered = { false },
+            confirmEachStep = false,
+            riskGate = gate,
+            onTapVisual = { visuals += it },
+            onSyntheticTouch = { syntheticTouches++ },
+        )
+
+        // open_app works even before any shareable frame (last == null).
+        val openResult = live.perform(LiveCall("o1", "open_app", buildJsonObject { put("name", "Settings") }))
+        assertTrue(openResult.startsWith("Dispatched"))
+        assertTrue("launchApp(com.android.settings)" in device.calls)
+
+        // Frame uses 1280 maxEdge limits.
+        live.frame {}
+        assertEquals(ImageLimits(maxEdge = 1280), device.limits.last())
+
+        // None-risk tap executes directly without proposal dialog and emits visual + synthetic marker.
+        val tapResult = live.perform(tap)
+        assertTrue(tapResult.startsWith("Dispatched"))
+        assertNull(panel.proposal.value)
+        assertEquals(1, visuals.size)
+        assertTrue(visuals.single() is InputVisual.Tap)
+        assertTrue(syntheticTouches >= 2)
+
+        // Money risk still prompts through riskGate and blocks when declined.
+        live.frame {}
+        gate.confirmResult = false
+        val blocked = live.perform(LiveCall("m1", "tap", buildJsonObject { put("x", 500); put("y", 500); put("risk", "money") }))
+        assertTrue(blocked.startsWith("Blocked"))
+        assertEquals(RiskCategory.MONEY, gate.confirms.single().first)
+    }
+
+    @Test fun frameStreamingNeverBlocksWhileProposalWaits() = runTest {
+        screen.frame {}
+        val pendingTap = async { screen.perform(tap) }
+        val prompt = panel.proposal.filterNotNull().first()
+        var streamed = 0
+        screen.frame { streamed++ }
+        assertEquals(1, streamed)
+        prompt.decision.complete(false)
+        assertTrue(pendingTap.await().startsWith("Declined"))
     }
 }

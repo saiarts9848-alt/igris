@@ -10,10 +10,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -26,6 +28,7 @@ import com.phoneuse.ui.theme.PhoneUseTheme
 import com.phoneuse.ui.theme.isDark
 import com.phoneuse.ui.voice.VoiceBar
 import com.phoneuse.ui.voice.VoiceSheet
+import com.phoneuse.ui.voice.rememberGroqVoiceInput
 import com.phoneuse.ui.voice.rememberVoiceInput
 import com.phoneuse.voice.GeminiAudioTranscriber
 import com.phoneuse.voice.VoiceEngine
@@ -33,6 +36,7 @@ import com.phoneuse.voice.VoiceError
 import com.phoneuse.voice.VoicePhase
 import com.phoneuse.voice.VoiceRecognizer
 import com.phoneuse.voice.VoiceState
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 import androidx.compose.foundation.background
@@ -61,8 +65,14 @@ class AssistVoiceActivity : ComponentActivity() {
     private var done = false
     private var partial: String? = null
     private var externalUi = false
+    private var activeVoiceCancel: (() -> Unit)? = null
     private val bridgeId: Int? get() = intent.getIntExtra(EXTRA_BRIDGE_SESSION, -1).takeIf { it >= 0 }
     private val conversation: Long? get() = intent.getLongExtra(EXTRA_CONVERSATION, -1L).takeIf { it >= 0 }
+
+    private sealed interface GroqResolution {
+        data class Active(val key: String) : GroqResolution
+        data object Inactive : GroqResolution
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -85,50 +95,99 @@ class AssistVoiceActivity : ComponentActivity() {
             val mode by AppGraph.themeMode.collectAsState()
             val fontSize by AppGraph.fontSize.collectAsState()
             PhoneUseTheme(isDark(mode ?: ThemeMode.SYSTEM), (fontSize ?: FontSize.DEFAULT).scale) {
-                val useGeminiAudio = remember(id) {
-                    id == null && VoiceRecognizer.detectEngine(this@AssistVoiceActivity) == VoiceEngine.Dialog
+                // Resolve Groq Whisper before VoiceSheet(autoStart = true) mounts so LaunchedEffect(Unit) never races.
+                val groq by produceState<GroqResolution?>(null) {
+                    val key = try {
+                        AppGraph.settings.groqWhisperKeyIfActive()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    }
+                    value = if (key != null) GroqResolution.Active(key) else GroqResolution.Inactive
                 }
-                if (useGeminiAudio) {
-                    GeminiAudioVoiceOverlay(
-                        onText = ::onText,
-                        onCancel = { onText(null) },
-                    )
-                    return@PhoneUseTheme
-                }
-                val voice = rememberVoiceInput(
-                    onText = ::onText,
-                    onEnd = { interrupt(); finish() },
-                    onPartial = ::checkpoint,
-                    onInterrupted = { heard ->
-                        checkpoint(heard)
-                        if (!isChangingConfigurations && !done && id != null) {
-                            interrupt()
-                            finish()
+                val resolved = groq ?: return@PhoneUseTheme
+                when (resolved) {
+                    is GroqResolution.Active -> {
+                        val voice = rememberGroqVoiceInput(
+                            groqKey = resolved.key,
+                            onText = ::onText,
+                            onEnd = { interrupt(); finish() },
+                            onExternalUi = { visible ->
+                                externalUi = visible
+                                if (id != null) VoiceBridge.setExternalUi(id, visible)
+                            },
+                            onAudioActivity = { if (id != null) VoiceBridge.heardAudio(id) },
+                            canStart = { !done && (id == null || VoiceBridge.activeSession.value == id) },
+                        )
+                        DisposableEffect(voice) {
+                            activeVoiceCancel = { voice.cancel() }
+                            onDispose { activeVoiceCancel = null }
                         }
-                    },
-                    onExternalUi = { visible ->
-                        externalUi = visible
-                        if (id != null) VoiceBridge.setExternalUi(id, visible)
-                    },
-                    onAudioActivity = { if (id != null) VoiceBridge.heardAudio(id) },
-                    canStart = { !done && (id == null || VoiceBridge.activeSession.value == id) },
-                    // The assistant's request is sent as soon as it is heard. A dock dictation goes to a draft.
-                    sendsWithoutTap = id == null,
-                )
-                val dismiss = {
-                    // Explicit cancellation discards even a partial the recognizer already delivered.
-                    onText(null)
-                    voice.cancel()
-                }
-                BackHandler(onBack = dismiss)
-                if (id != null) {
-                    val active by VoiceBridge.activeSession.collectAsState()
-                    LaunchedEffect(active) {
-                        if (active != id) finish()
+                        val dismiss = {
+                            onText(null)
+                            voice.cancel()
+                        }
+                        BackHandler(onBack = dismiss)
+                        if (id != null) {
+                            val active by VoiceBridge.activeSession.collectAsState()
+                            LaunchedEffect(active) {
+                                if (active != id) finish()
+                            }
+                        }
+                        VoiceSheet(voice, autoStart = autoStart, onDismiss = dismiss)
+                    }
+                    GroqResolution.Inactive -> {
+                        val useGeminiAudio = remember(id) {
+                            id == null && VoiceRecognizer.detectEngine(this@AssistVoiceActivity) == VoiceEngine.Dialog
+                        }
+                        if (useGeminiAudio) {
+                            GeminiAudioVoiceOverlay(
+                                onText = ::onText,
+                                onCancel = { onText(null) },
+                            )
+                            return@PhoneUseTheme
+                        }
+                        val voice = rememberVoiceInput(
+                            onText = ::onText,
+                            onEnd = { interrupt(); finish() },
+                            onPartial = ::checkpoint,
+                            onInterrupted = { heard ->
+                                checkpoint(heard)
+                                if (!isChangingConfigurations && !done && id != null) {
+                                    interrupt()
+                                    finish()
+                                }
+                            },
+                            onExternalUi = { visible ->
+                                externalUi = visible
+                                if (id != null) VoiceBridge.setExternalUi(id, visible)
+                            },
+                            onAudioActivity = { if (id != null) VoiceBridge.heardAudio(id) },
+                            canStart = { !done && (id == null || VoiceBridge.activeSession.value == id) },
+                            // The assistant's request is sent as soon as it is heard. A dock dictation goes to a draft.
+                            sendsWithoutTap = id == null,
+                        )
+                        DisposableEffect(voice) {
+                            activeVoiceCancel = { voice.cancel() }
+                            onDispose { activeVoiceCancel = null }
+                        }
+                        val dismiss = {
+                            // Explicit cancellation discards even a partial the recognizer already delivered.
+                            onText(null)
+                            voice.cancel()
+                        }
+                        BackHandler(onBack = dismiss)
+                        if (id != null) {
+                            val active by VoiceBridge.activeSession.collectAsState()
+                            LaunchedEffect(active) {
+                                if (active != id) finish()
+                            }
+                        }
+                        // An outstanding permission or system recognition result is delivered to the recreated launcher.
+                        VoiceSheet(voice, autoStart = autoStart, onDismiss = dismiss)
                     }
                 }
-                // An outstanding permission or system recognition result is delivered to the recreated launcher.
-                VoiceSheet(voice, autoStart = autoStart, onDismiss = dismiss)
             }
         }
     }
@@ -136,6 +195,7 @@ class AssistVoiceActivity : ComponentActivity() {
     private fun onText(text: String?) {
         if (done) return
         done = true
+        activeVoiceCancel = null
         val id = bridgeId
         finish()
         if (id != null) {
@@ -167,6 +227,7 @@ class AssistVoiceActivity : ComponentActivity() {
         super.onUserLeaveHint()
         if (!externalUi) {
             interrupt()
+            activeVoiceCancel?.invoke()
             finish()
         }
     }
@@ -176,6 +237,7 @@ class AssistVoiceActivity : ComponentActivity() {
         super.onStop()
         if (!isChangingConfigurations && !externalUi) {
             interrupt()
+            activeVoiceCancel?.invoke()
             finish()
         }
     }
@@ -187,7 +249,10 @@ class AssistVoiceActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        if (!isChangingConfigurations) interrupt()
+        if (!isChangingConfigurations) {
+            interrupt()
+            activeVoiceCancel?.invoke()
+        }
         super.onDestroy()
     }
 
@@ -197,6 +262,14 @@ class AssistVoiceActivity : ComponentActivity() {
         val stopSignal = remember { AtomicBoolean(false) }
         var state by remember { mutableStateOf(VoiceState(phase = VoicePhase.STARTING)) }
         var startTick by remember { mutableStateOf(0) }
+
+        DisposableEffect(stopSignal) {
+            activeVoiceCancel = { stopSignal.set(true) }
+            onDispose {
+                stopSignal.set(true)
+                activeVoiceCancel = null
+            }
+        }
 
         fun runRecording() {
             stopSignal.set(false)

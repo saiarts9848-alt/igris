@@ -3,6 +3,7 @@ package com.phoneuse.agent
 import com.phoneuse.screen.Bounds
 import com.phoneuse.screen.ImageLimits
 import com.phoneuse.screen.ImageSize
+import com.phoneuse.screen.MarkBox
 import com.phoneuse.screen.ScreenSnapshot
 import com.phoneuse.screen.UiNode
 
@@ -38,6 +39,10 @@ interface DeviceController {
     suspend fun preview(areas: List<Bounds>): ScreenSnapshot = snapshot()
     /** The screen scaled to fit [limits]; null on a secure screen. */
     suspend fun screenshot(limits: ImageLimits = ImageLimits()): Screenshot?
+    /** Annotates [jpeg] (of size [size]) with Set-of-Mark [boxes]; default no-op returns [jpeg]. */
+    fun annotateScreenshot(jpeg: ByteArray, size: ImageSize, boxes: List<MarkBox>): ByteArray = jpeg
+    /** Re-reads the live screen bounds of [node] right before tapping, falling back to [node.bounds]. */
+    suspend fun liveBounds(node: UiNode): Bounds = node.bounds
     /** Whether Android permits a capture now. A probe needs no copy of the image. */
     suspend fun canCaptureScreen(): Boolean = screenshot() != null
 

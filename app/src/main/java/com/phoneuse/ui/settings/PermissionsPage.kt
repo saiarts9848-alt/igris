@@ -236,7 +236,7 @@ internal fun StatusDot(on: Boolean) {
 
 /** What kind of thing this is, as a plain icon: no brand marks. */
 private fun credentialMark(cred: StoredCredential): ImageVector = when (cred) {
-    is StoredCredential.Plan, is StoredCredential.Skydive, is StoredCredential.Key -> PuIcons.Lock
+    is StoredCredential.Plan, is StoredCredential.Key, is StoredCredential.GroqVoice -> PuIcons.Lock
     is StoredCredential.Server -> PuIcons.Globe
     is StoredCredential.Google -> PuIcons.Person
     is StoredCredential.Mcp -> PuIcons.Plug

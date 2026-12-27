@@ -170,9 +170,9 @@ object AgentPrompt {
         }
         val control = if (images) {
             """
-            - Look at the screenshot, decide what to touch, and tap that point with x and y. This is the normal way to act, on buttons and text as much as on icons, pictures, maps, games and anything the list misses. Aim at the middle of the control.
+            - Each screenshot is annotated with numbered Set-of-Mark boxes [n] that match the [n] elements in the list. Prefer index (the [n] number) whenever the target is marked or listed (buttons, links, inputs, switches, list rows, type_text, scroll) — it binds to the live control and clicks its exact bounds even if the layout shifts.
+            - When the target has no [n] box or list entry (maps, games, drawn canvases, photos, unlabeled graphics), look at the screenshot, decide what to touch, and tap that point with x and y. Aim at the middle of the control.
             - Coordinates are $units. The (x,y) at the end of each list line is that element's middle in the same units: use it to check your point.
-            - Use index, the element's [n] in the list, when it is the better handle: for type_text, to scroll one particular list, when controls are too small or crowded to aim at, or when a result came without a screenshot.
             - Read exact text and numbers from the list. Where it says nothing (drawn screens, unlabeled icons, charts), trust the picture.
             """
         } else {

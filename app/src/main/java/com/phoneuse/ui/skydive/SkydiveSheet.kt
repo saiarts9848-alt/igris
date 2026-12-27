@@ -2,12 +2,9 @@ package com.phoneuse.ui.skydive
 
 import android.Manifest
 import android.app.StatusBarManager
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.graphics.drawable.Icon
-import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.LocalActivity
@@ -19,52 +16,65 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.phoneuse.R
+import com.phoneuse.app.AppGraph
+import com.phoneuse.app.AuthMode
 import com.phoneuse.i18n.tr
+import com.phoneuse.live.LiveProtocol
 import com.phoneuse.service.PhoneUseAccessibilityService
 import com.phoneuse.skydive.SkydiveRuntime
 import com.phoneuse.skydive.SkydiveTile
-import com.phoneuse.skydive.auth.SignInState
 import com.phoneuse.ui.theme.BodyText
 import com.phoneuse.ui.theme.Buddy
 import com.phoneuse.ui.theme.BuddyTone
 import com.phoneuse.ui.theme.ButtonKind
-import com.phoneuse.ui.theme.MonoStyle
 import com.phoneuse.ui.theme.PuButton
-import com.phoneuse.ui.theme.PuIcons
+import com.phoneuse.ui.theme.Segmented
 import com.phoneuse.ui.theme.SheetGrip
 import com.phoneuse.ui.theme.SheetShape
 import com.phoneuse.ui.theme.pu
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
-/** Everything the floating bubble needs: what it sends, its ChatGPT sign-in, the microphone, its tile and the offline check. */
+/** Everything the floating Skydive bubble needs: Gemini API key, live model preset, accessibility, microphone, and quick tile. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SkydiveSheet(microphone: Boolean, onMicrophone: (Boolean) -> Unit, onDismiss: () -> Unit) {
     val c = pu
     val activity = LocalActivity.current ?: return
+    val scope = rememberCoroutineScope()
+    val settings = AppGraph.settings
     val connected by PhoneUseAccessibilityService.connected.collectAsState()
-    val account by SkydiveRuntime.account.label.collectAsState()
-    val busy by SkydiveRuntime.chatRunner.running.collectAsState()
+    val hasKey by remember { settings.providerKey(AuthMode.GEMINI).map { it.isNotBlank() } }.collectAsState(null)
+    val liveModel by remember { settings.liveModel }.collectAsState(LiveProtocol.DEFAULT_MODEL)
+    var keyDraft by remember { mutableStateOf("") }
+    var editingKey by remember { mutableStateOf(false) }
     val permissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         onMicrophone(SkydiveRuntime.hasMicrophone(activity))
     }
@@ -89,20 +99,53 @@ fun SkydiveSheet(microphone: Boolean, onMicrophone: (Boolean) -> Unit, onDismiss
                     }
                 }
             }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.dangerSoft).padding(16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                androidx.compose.material3.Icon(PuIcons.Alert, null, tint = c.danger, modifier = Modifier.size(22.dp))
-                Text(
-                    tr(
-                        "Unofficial: it uses an access path OpenAI has not published, which can stop working at any time. Your account could be restricted, and it uses your ChatGPT limits. During a session, other apps' screens and the microphone are sent to OpenAI, so close anything sensitive.",
-                        "OpenAI가 공개하지 않은 접속 방식을 쓰는 비공식 기능이에요. 언제든 멈출 수 있고, 계정이 제한될 수 있고 ChatGPT 사용량을 써요. 세션 중에는 다른 앱의 화면과 마이크 소리가 OpenAI로 전송되니 민감한 화면은 닫아 주세요.",
-                    ),
-                    Modifier.weight(1f), fontSize = 15.sp, lineHeight = 22.sp, color = c.danger,
+            BodyText(
+                tr(
+                    "Open another app and speak or type in the floating bubble. During a session, your screen (1 frame/s) and microphone audio are sent to Google Gemini Live; API charges may apply. Touching outside the bubble pauses control.",
+                    "다른 앱을 열고 떠 있는 버튼으로 말하거나 입력해 보세요. 세션 중에는 화면(초당 1장)과 마이크 소리가 Google Gemini Live로 전송되며 API 요금이 발생할 수 있어요. 버튼 바깥 화면을 누르면 조작이 즉시 일시 정지돼요.",
+                ),
+                color = c.text2,
+            )
+            Segmented(
+                options = LiveProtocol.PRESETS.map { it to it },
+                selected = liveModel,
+                onSelect = { chosen -> scope.launch { settings.setLiveModel(chosen) } },
+            )
+            if (hasKey == true && !editingKey) {
+                Setup(tr("Gemini API key is saved in Keystore.", "Gemini API 키가 안전하게 저장돼 있어요."), tr("Change", "변경")) {
+                    editingKey = true
+                }
+            } else if (hasKey == false || editingKey) {
+                OutlinedTextField(
+                    value = keyDraft,
+                    onValueChange = { keyDraft = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text(tr("Gemini API key", "Gemini API 키")) },
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                 )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (editingKey) {
+                        PuButton(tr("Cancel", "취소"), { editingKey = false; keyDraft = "" }, Modifier.weight(1f), kind = ButtonKind.OUTLINE)
+                    }
+                    PuButton(
+                        tr("Save key", "키 저장"),
+                        {
+                            val trimmed = keyDraft.trim()
+                            if (trimmed.isNotEmpty()) {
+                                scope.launch {
+                                    settings.setProviderKey(AuthMode.GEMINI, trimmed)
+                                    keyDraft = ""
+                                    editingKey = false
+                                }
+                            }
+                        },
+                        Modifier.weight(1f),
+                        enabled = keyDraft.isNotBlank(),
+                    )
+                }
             }
-            account?.let { Setup(it, tr("Sign out", "로그아웃")) { SkydiveRuntime.signOut() } } ?: SignIn()
             if (!connected) {
                 Setup(tr("The accessibility service is off.", "접근성 서비스가 꺼져 있어요."), tr("Open settings", "설정 열기")) {
                     activity.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -118,13 +161,24 @@ fun SkydiveSheet(microphone: Boolean, onMicrophone: (Boolean) -> Unit, onDismiss
                     )
                 }
             }
+            val keyReady = hasKey == true || keyDraft.isNotBlank()
             PuButton(
                 tr("Float Skydive", "Skydive 띄우기"),
                 {
-                    onDismiss()
-                    SkydiveRuntime.open(activity)
+                    val pendingKey = keyDraft.trim()
+                    if (pendingKey.isNotEmpty()) {
+                        scope.launch {
+                            settings.setProviderKey(AuthMode.GEMINI, pendingKey)
+                            onDismiss()
+                            SkydiveRuntime.open(activity)
+                        }
+                    } else {
+                        onDismiss()
+                        SkydiveRuntime.open(activity)
+                    }
                 },
-                Modifier.fillMaxWidth(), enabled = connected && account != null,
+                Modifier.fillMaxWidth(),
+                enabled = connected && keyReady,
             )
             if (Build.VERSION.SDK_INT >= 33) {
                 Setup(tr("Float it from any app with a quick settings tile.", "빠른 설정 타일로 어느 앱에서든 띄울 수 있어요."), tr("Add tile", "타일 추가")) {
@@ -133,14 +187,6 @@ fun SkydiveSheet(microphone: Boolean, onMicrophone: (Boolean) -> Unit, onDismiss
                     ) {}
                 }
             }
-            PuButton(
-                tr("Offline check (nothing is sent)", "오프라인 점검 (전송 없음)"),
-                {
-                    onDismiss()
-                    SkydiveRuntime.checkOffline(activity)
-                },
-                Modifier.fillMaxWidth(), kind = ButtonKind.OUTLINE, enabled = connected && !busy,
-            )
         }
     }
 }
@@ -155,28 +201,5 @@ private fun Setup(text: String, action: String, onClick: () -> Unit) {
     ) {
         Text(text, Modifier.weight(1f), fontSize = 15.sp, lineHeight = 21.sp, color = pu.text)
         PuButton(action, onClick, kind = ButtonKind.OUTLINE)
-    }
-}
-
-@Composable
-private fun SignIn() {
-    val c = pu
-    val activity = LocalActivity.current ?: return
-    when (val state = SkydiveRuntime.signIn.state.collectAsState().value) {
-        SignInState.Idle -> PuButton(tr("Sign in with ChatGPT", "ChatGPT로 로그인"), { SkydiveRuntime.startSignIn() }, Modifier.fillMaxWidth())
-        SignInState.Requesting -> Text(tr("Getting a sign-in code…", "로그인 코드를 받는 중…"), fontSize = 15.sp, lineHeight = 22.sp, color = c.text2)
-        is SignInState.Waiting -> {
-            Text(tr("Enter this code in the browser. Never share it.", "브라우저에서 아래 코드를 입력해 주세요. 다른 사람에게 알려 주지 마세요."), fontSize = 15.sp, lineHeight = 22.sp, color = c.text2)
-            Text(state.userCode, style = MonoStyle, fontSize = 34.sp, lineHeight = 44.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold, color = c.text)
-            PuButton(tr("Copy code and open", "코드 복사하고 열기"), {
-                activity.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("code", state.userCode))
-                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(state.verificationUrl)))
-            }, Modifier.fillMaxWidth())
-            PuButton(tr("Cancel", "취소"), { SkydiveRuntime.cancelSignIn() }, Modifier.fillMaxWidth(), kind = ButtonKind.OUTLINE)
-        }
-        is SignInState.Failed -> {
-            Text(state.message, fontSize = 15.sp, lineHeight = 22.sp, color = c.danger)
-            PuButton(tr("Try again", "다시 시도"), { SkydiveRuntime.startSignIn() }, Modifier.fillMaxWidth())
-        }
     }
 }

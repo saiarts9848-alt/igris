@@ -8,14 +8,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.SystemClock
-import android.util.Log
 import com.phoneuse.app.AppGraph
+import com.phoneuse.app.AuthMode
 import com.phoneuse.i18n.tr
 import com.phoneuse.overlay.OverlayUserGate
 import com.phoneuse.service.PhoneUseAccessibilityService
-import com.phoneuse.skydive.auth.ChatGptLogin
-import com.phoneuse.skydive.auth.ChatGptSignIn
-import com.phoneuse.skydive.auth.SubscriptionAccess
 import com.phoneuse.skydive.bubble.SkydiveBubble
 import com.phoneuse.ui.MainActivity
 import com.phoneuse.ui.chat.asChatRunner
@@ -38,6 +35,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -45,19 +43,22 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Drives this phone with OpenAI Skydive through the undocumented endpoint freefall
- * found. [open] floats the bubble; nothing connects until the user types or talks there. One session at a time, and
- * never beside an agent run. Main thread.
+ * Drives this phone with Gemini Live WebSocket in floating Skydive mode. [open] floats the bubble; nothing connects
+ * until the user types or talks there. One session at a time, and never beside an agent run. Main thread.
  */
 internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val login = ChatGptLogin()
-    private var factory: ScreenWebRtcFactory? = null
 
-    val account by lazy { SkydiveAccount(AppGraph.settings, login).also { scope.launch { it.load() } } }
-    private val tokensToSave = kotlinx.coroutines.channels.Channel<com.phoneuse.skydive.auth.ChatGptTokens>(1)
-    val signIn = ChatGptSignIn(login) { tokensToSave.trySend(it) }
-    private var signInJob: Job? = null
+    val hasGeminiKey: StateFlow<Boolean> by lazy {
+        combine(
+            AppGraph.settings.providerKey(AuthMode.GEMINI),
+            AppGraph.settings.geminiBackupKeys,
+        ) { primary, backups ->
+            primary.isNotBlank() || backups.isNotBlank()
+        }
+            .flowOn(Dispatchers.Default)
+            .stateIn(scope, SharingStarted.Eagerly, false)
+    }
 
     private val backgroundSince: StateFlow<Long?> by lazy {
         AppGraph.uiVisible
@@ -76,7 +77,7 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
     /** Skydive works in the other apps: the activity goes to the back when the bubble comes up or gets an instruction. */
     val leaveApp: SharedFlow<Unit> = _leaveApp.asSharedFlow()
 
-    /** The bubble needs something only the app's Skydive sheet can do (sign in, a permission). */
+    /** The bubble needs something only the app's Skydive sheet can do (Gemini key, a permission). */
     val setupRequested = MutableStateFlow(false)
 
     val chat by lazy { SkydiveChat(AppGraph.chats, this, scope) }
@@ -87,9 +88,7 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
     private var app: Context? = null
     private var bubble: SkydiveBubble? = null
     private var bubbleJob: Job? = null
-    private var agent: SkydiveAgent? = null
-    private var live: AccessibilitySkydiveSession? = null
-    private var checking = false
+    private var live: GeminiLiveSkydiveSession? = null
 
     /** The next session starts a new conversation: the bubble has just come up. */
     private var fresh = true
@@ -97,24 +96,9 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
     /** The next session starts with the microphone on. */
     private var talkFirst = false
 
-    /** Typed before the session had an agent. */
+    /** Typed before the session had a live socket. */
     private val early = mutableListOf<String>()
     private var activeAt = 0L
-
-    fun startSignIn() {
-        if (signInJob?.isActive == true) return
-        signInJob = scope.launch { if (signIn.run()) account.save(tokensToSave.receive()) }
-    }
-
-    fun cancelSignIn() {
-        signInJob?.cancel()
-        signIn.reset()
-    }
-
-    fun signOut() {
-        stop()
-        scope.launch { account.signOut() }
-    }
 
     fun hasMicrophone(context: Context) =
         context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
@@ -123,24 +107,27 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
     override fun blocker(): String? = when {
         AppGraph.runner.running.value -> tr("Start this when the current task finishes.", "지금 작업이 끝난 뒤에 시작해 주세요.")
         PhoneUseAccessibilityService.instance == null -> tr("Turn on the accessibility service first.", "접근성 서비스를 먼저 켜 주세요.")
-        !checking && account.label.value == null -> tr("Sign in to ChatGPT first.", "ChatGPT 로그인이 필요해요.")
+        !hasGeminiKey.value -> tr("Add a Gemini API key first.", "Gemini API 키를 먼저 입력해 주세요.")
         else -> null
     }
 
-    /** Floats the bubble, or opens the Skydive sheet when the sign-in or the accessibility service is missing. */
+    /** Floats the bubble, or opens the Skydive sheet when the Gemini key or accessibility service is missing. */
     suspend fun openOrSetUp(context: Context) {
-        account.loaded.first { it }
-        if (account.label.value == null || PhoneUseAccessibilityService.instance == null) openSettings(context) else open(context)
+        hasGeminiKey
+        val hasKeys = AppGraph.settings.geminiKeys().isNotEmpty()
+        if (!hasKeys || PhoneUseAccessibilityService.instance == null) openSettings(context) else open(context)
     }
 
     /** Call while one of our activities is on screen: only then may the microphone service start. */
     fun open(context: Context) {
         val service = PhoneUseAccessibilityService.instance ?: return
         app = service.applicationContext
+        hasGeminiKey
         if (bubble == null) {
-            backgroundSince // starts following the app's visibility
+            backgroundSince
             fresh = true
-            val shown = SkydiveBubble(service, this) { factory?.screenLevel?.level ?: 0f }
+            val shown = SkydiveBubble(service, this) { live?.micLevel ?: 0f }
+            shown.onUserTouchOutside = { live?.onUserTouchOutside() }
             bubble = shown
             _open.value = true
             bubbleJob = scope.launch {
@@ -200,7 +187,14 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
         when {
             !chat.running.value -> withMicrophone { begin("", talk = true) }
             session == null -> Unit // still starting
-            session.hasMicrophone -> bubble?.setVoice(session.setVoice(!session.voice))
+            session.hasMicrophone -> {
+                if (session.isPaused) {
+                    session.resume()
+                    bubble?.setVoice(session.setVoice(true))
+                } else {
+                    bubble?.setVoice(session.setVoice(!session.voice))
+                }
+            }
             // This session began before the microphone was allowed.
             else -> withMicrophone {
                 scope.launch {
@@ -212,12 +206,11 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
     }
 
     private fun begin(text: String, talk: Boolean) {
-        if (agent != null) return // the offline check
         val blocked = blocker()
         if (blocked != null) {
             bubble?.said(text)
             bubble?.notice(blocked)
-            if (account.label.value == null) openSettings()
+            if (!hasGeminiKey.value) openSettings()
             return
         }
         talkFirst = talk
@@ -253,39 +246,33 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
     private fun openApp(context: Context) =
         context.startActivity(Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
 
-    /** The fixed script of [OfflineCheck] in place of OpenAI; not kept as a conversation. */
-    fun checkOffline(context: Context) {
-        if (chat.running.value || checking) return
-        open(context)
-        if (bubble == null) return
-        checking = true
-        scope.launch {
-            try {
-                run("check")
-            } finally {
-                checking = false
-            }
-        }
-    }
-
     override suspend fun run(goal: String): SessionResult {
         val service = PhoneUseAccessibilityService.instance
         val shown = bubble
-        val blocked = blocker()
-        if (service == null || shown == null || blocked != null) return failed(blocked ?: tr("Skydive was closed.", "Skydive를 닫았어요."))
-        val rtc = factory ?: ScreenWebRtcFactory(service.applicationContext).also { factory = it }
-        val check = if (checking) OfflineCheck(service.applicationContext) else null
-        val signaler = check ?: SkydiveSignaling(SubscriptionAccess(account), EFFORT, replies = SkydiveSignaling.Replies.OVERLAY, recall = SkydiveMemory::block)
+        if (service == null || shown == null) return failed(tr("Skydive was closed.", "Skydive를 닫았어요."))
+        val keys = AppGraph.settings.geminiKeys()
+        if (keys.isEmpty()) return failed(tr("Add a Gemini API key first.", "Gemini API 키를 먼저 입력해 주세요."))
+        if (AppGraph.runner.running.value) return failed(tr("Start this when the current task finishes.", "지금 작업이 끝난 뒤에 시작해 주세요."))
+        val liveModel = AppGraph.settings.liveModel.first()
         val hasMicrophone = hasMicrophone(service) && SkydiveService.ready.value
-        val session = AccessibilitySkydiveSession(service, rtc, signaler, shown, OverlayUserGate(shown), backgroundSince, hasMicrophone, talkFirst)
+        val host = BubbleSkydiveHost(service, shown, scope)
+        val session = GeminiLiveSkydiveSession(
+            http = AppGraph.http,
+            keys = keys,
+            model = liveModel,
+            controller = service.controller,
+            host = host,
+            riskGate = OverlayUserGate(shown),
+            backgroundSince = backgroundSince,
+            hasMicrophone = hasMicrophone,
+            talk = talkFirst,
+        )
         talkFirst = false
-        val current = SkydiveAgent(session, warn = { Log.w("Skydive", it) })
         live = session
-        agent = current
         activeAt = SystemClock.elapsedRealtime()
-        early.forEach(current::sendFollowUp)
+        early.forEach(session::followUp)
         early.clear()
-        if (!checking) shown.said(goal)
+        shown.said(goal)
         shown.setRunning(true)
         shown.setVoice(session.voice)
         _leaveApp.tryEmit(Unit)
@@ -293,24 +280,26 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
         try {
             result = coroutineScope {
                 val watchers = listOf(
+                    launch {
+                        session.progress.collect { p ->
+                            if (p != null) activeAt = SystemClock.elapsedRealtime()
+                            _progress.value = p
+                        }
+                    },
                     // A routine or a chat run needs the same screen: it wins.
                     launch {
                         AppGraph.runner.running.first { it }
-                        current.cancel()
+                        session.stop()
                     },
                     launch {
                         PhoneUseAccessibilityService.connected.first { !it }
-                        current.cancel()
+                        session.stop()
                     },
-                    launch { endWhenIdle(session, current) },
+                    launch { endWhenIdle(session) },
                 )
                 try {
                     withContext(Dispatchers.Default) {
-                        current.run(goal) { p ->
-                            activeAt = SystemClock.elapsedRealtime()
-                            _progress.value = p
-                            scope.launch { shown.setStatus(session.streamProblem ?: p.statusLine, busy = p.phase != SessionPhase.LISTENING) }
-                        }
+                        session.run(goal)
                     }
                 } finally {
                     watchers.forEach { it.cancel() }
@@ -321,8 +310,6 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
             result = failed(tr("Couldn't start the session: ${e.javaClass.simpleName}", "세션을 시작하지 못했어요: ${e.javaClass.simpleName}"))
         } finally {
             withContext(NonCancellable) {
-                withContext(Dispatchers.Default) { check?.close() }
-                agent = null
                 live = null
                 _progress.value = null
                 shown.setRunning(false)
@@ -333,18 +320,17 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
         return result
     }
 
-    /** An open session streams the screen and counts toward the plan's limits even when nothing happens. */
-    private suspend fun endWhenIdle(session: AccessibilitySkydiveSession, current: SkydiveAgent) {
+    private suspend fun endWhenIdle(session: GeminiLiveSkydiveSession) {
         while (true) {
             delay(10_000)
             val limit = if (session.voice) IDLE_TALKING_MS else IDLE_MS
-            if (SystemClock.elapsedRealtime() - activeAt > limit) return current.cancel()
+            if (SystemClock.elapsedRealtime() - activeAt > limit) return session.stop()
         }
     }
 
     private fun failed(reason: String) = SessionResult(SessionOutcome.FAILED, reason, 0, emptyList())
 
-    /** Ends the session and closes the bubble ("Delete all data"); the sign-in stays. */
+    /** Ends the session and closes the bubble ("Delete all data"). */
     suspend fun forget() {
         close()
         chat.stopAndWait()
@@ -355,8 +341,8 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
         if (text.isBlank()) return
         activeAt = SystemClock.elapsedRealtime()
         bubble?.said(text)
-        val current = agent
-        if (current != null) current.sendFollowUp(text.trim()) else early += text.trim()
+        val current = live
+        if (current != null) current.followUp(text.trim()) else early += text.trim()
         _leaveApp.tryEmit(Unit)
     }
 
@@ -364,10 +350,9 @@ internal object SkydiveRuntime : LiveSession, SkydiveBubble.Actions {
     override fun stop() {
         early.clear()
         chat.markStopped()
-        agent?.cancel()
+        live?.stop()
     }
 
-    private const val EFFORT = "low"
     private const val MICROPHONE_WAIT_MS = 4_000L
     private const val IDLE_MS = 3 * 60_000L
     private const val IDLE_TALKING_MS = 5 * 60_000L

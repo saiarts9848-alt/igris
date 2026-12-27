@@ -62,6 +62,7 @@ internal fun LiveDialog(close: () -> Unit) {
     val scope = rememberCoroutineScope()
     val settings = AppGraph.settings
     val hasKey by remember { settings.providerKey(AuthMode.GEMINI).map { it.isNotBlank() } }.collectAsState(null)
+    val liveModel by remember { settings.liveModel }.collectAsState(LiveProtocol.DEFAULT_MODEL)
     val connected by PhoneUseAccessibilityService.connected.collectAsState()
     val busy by AppGraph.runner.running.collectAsState()
     var control by remember { mutableStateOf(false) }
@@ -93,13 +94,16 @@ internal fun LiveDialog(close: () -> Unit) {
                     "다른 앱을 열고 말해 보세요. 마이크 소리와 알림을 포함한 전체 화면이 초당 최대 1장씩 Google에 전송돼요. API 요금이 발생할 수 있어요. 화면 위 바에서 종료하세요."),
                     color = pu.text2, fontSize = 14.sp, lineHeight = 21.sp)
                 Segmented(listOf(false to tr("Guide", "화면 안내"), true to tr("Confirm steps", "승인 후 조작")), control, { if (!starting) control = it })
+                Segmented(LiveProtocol.PRESETS.map { it to it }, liveModel, { chosen ->
+                    if (!starting) scope.launch { settings.setLiveModel(chosen) }
+                })
                 Text(if (control) tr("Review each tap, swipe, text edit or Back before it runs. Handle sensitive actions yourself.",
                     "탭, 밀기, 글자 입력, 뒤로 가기를 한 번씩 확인해요. 민감한 작업은 직접 진행하세요.")
                     else tr("Gemini points to controls and talks you through each step. You do the tapping.",
                     "Gemini가 위치를 표시하고 음성으로 설명해요. 직접 눌러서 진행하세요."), color = pu.textSub, fontSize = 14.sp)
                 if (hasKey == false) {
                     OutlinedTextField(key, { key = it }, Modifier.fillMaxWidth(), singleLine = true, enabled = !starting,
-                        label = { Text("Gemini API key") }, visualTransformation = PasswordVisualTransformation(),
+                        label = { Text(tr("Gemini API key", "Gemini API 키")) }, visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password))
                     Text(tr("Starting saves this key in Gemini settings on this phone.", "시작하면 이 기기의 Gemini 설정에 키가 저장돼요."), color = pu.textSub, fontSize = 13.sp)
                 }
