@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -28,6 +28,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0.6.5.0.6.5.0
 
       - name: Build debug APK
+        id: build_apk
         run: ./gradlew assembleDebug --console=plain
 
       - name: Upload debug APK
@@ -37,6 +38,20 @@ jobs:
           name: igris-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: ignore
+
+      - name: Publish direct APK release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build_apk.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest-debug"
+          cp app/build/outputs/apk/debug/app-debug.apk igris-debug.apk
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" igris-debug.apk --clobber
+            gh release edit "$TAG" --title "Igris Debug APK (latest)" --notes "Latest debug APK built from commit ${{ github.sha }} — download igris-debug.apk directly (no zip to extract)."
+          else
+            gh release create "$TAG" igris-debug.apk --prerelease --title "Igris Debug APK (latest)" --notes "Latest debug APK built from commit ${{ github.sha }} — download igris-debug.apk directly (no zip to extract)."
+          fi
 
       # lintRelease catches checks that only fail in a release build; it needs no signing key.
       - name: Unit tests and lint
