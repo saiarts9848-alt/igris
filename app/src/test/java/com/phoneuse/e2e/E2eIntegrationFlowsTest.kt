@@ -89,7 +89,7 @@ class E2eIntegrationFlowsTest {
     @Test fun flowB_treeFirstMultiStepEvictsStaleImagesAndSkipsNoChangeShot() = runTest {
         val sparse = e2eSparseSnapshot()
         val rich = e2eRichSnapshot("com.google.android.youtube", "Home", "Shorts", "Subscriptions", "You", "Search", "Library")
-        val device = E2eFakeDevice(listOf(sparse, rich, rich, rich))
+        val device = E2eFakeDevice(listOf(sparse, sparse, rich, rich, rich))
         val executor = ToolExecutor(device, FakeUserGate(), screenshots = true, treeFirst = true)
         val model = E2eScriptedModel(
             listOf(

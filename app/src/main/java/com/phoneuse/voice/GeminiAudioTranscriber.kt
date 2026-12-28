@@ -39,7 +39,7 @@ import kotlin.math.sqrt
  */
 object GeminiAudioTranscriber {
     const val SAMPLE_RATE = 16_000
-    const val DEFAULT_MODEL = "gemini-2.5-flash-lite"
+    const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
     private const val ENDPOINT_BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
     private const val MAX_RECORD_MS = 25_000L
     private const val SILENCE_STOP_MS = 1_300L

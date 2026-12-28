@@ -173,6 +173,8 @@ internal class LiveScreen(
     private val executor = ToolExecutor(guarded, riskGate, trustUserAuthorized = false, visionOnly = true)
 
     @Volatile private var last: ScreenSnapshot? = null
+    @Volatile private var lastTreeHash: Int? = null
+    @Volatile private var lastDHash: BooleanArray? = null
     private val actionEpoch = AtomicLong(0L)
     private val captureMutex = Mutex()
     private val actionMutex = Mutex()
@@ -181,38 +183,68 @@ internal class LiveScreen(
         node.password || (node.editable && executor.protectedField(node)) || node.children.any(::privateNode)
 
     private fun shareable(s: ScreenSnapshot) = unlocked() && !panel.editing.value && !s.ownAppInFront && !s.ownAppVisible && !s.activeIsSystem &&
-        !s.packageName.isNullOrBlank() && s.appRoots.isNotEmpty() && !s.truncated && s.roots.none(::privateNode)
+        !s.packageName.isNullOrBlank() && !isBlockedPackage(s.packageName) && s.appRoots.isNotEmpty() && !s.truncated && s.roots.none(::privateNode)
 
     suspend fun frame(send: (ByteArray) -> Unit) = captureMutex.withLock {
         val epochBefore = actionEpoch.get()
         val before = device.confirmationSnapshot()
-        val jpeg = if (shareable(before)) device.screenshot(LIVE_LIMITS)?.jpeg else null
-        currentCoroutineContext().ensureActive()
-        if (jpeg == null) {
+        if (isBlockedPackage(before.packageName)) {
             if (actionEpoch.get() == epochBefore) {
                 last = null
+                lastTreeHash = null
+                lastDHash = null
+                panel.pointer.value = null
+            }
+            panel.status.value = tr("Protected screen · hand to user", "보호된 화면 · 직접 조작 필요")
+            return@withLock
+        }
+        val treeHash = TreeCompressor.stabilityHash(before)
+        val jpeg = if (shareable(before)) device.screenshot(LIVE_LIMITS)?.jpeg else null
+        currentCoroutineContext().ensureActive()
+        if (jpeg == null || isBlankFrame(jpeg)) {
+            if (actionEpoch.get() == epochBefore) {
+                last = null
+                lastTreeHash = null
+                lastDHash = null
                 panel.pointer.value = null
             }
             panel.status.value = if (before.ownAppInFront) tr("Open another app", "다른 앱을 열어 주세요")
-            else tr("Screen paused", "화면 공유 대기")
-        } else {
+            else tr("Screen paused · hand to user", "화면 보호됨 · 직접 조작 필요")
+            if (jpeg != null) {
+                runCatching { riskGate.handToUser("Protected or blank screen (FLAG_SECURE). Please continue manually.") }
+            }
+            return@withLock
+        }
+        val hash = dHash16(jpeg)
+        val treeUnchanged = lastTreeHash != null && lastTreeHash == treeHash
+        val frameUnchanged = hash != null && lastDHash != null && hammingDistance(hash, lastDHash!!) <= DHASH_UNCHANGED_MAX_BITS
+        if (!treeUnchanged || !frameUnchanged) {
             send(jpeg)
-            if (actionEpoch.get() == epochBefore) {
-                if (last != before) panel.pointer.value = null
-                last = before
-            }
-            panel.status.value = when {
-                !panel.control -> tr("Sharing · guide", "공유 중 · 안내")
-                confirmEachStep -> tr("Sharing · ask to act", "공유 중 · 승인 후 조작")
-                else -> tr("Sharing · live", "공유 중 · 실시간")
-            }
+            lastDHash = hash
+            lastTreeHash = treeHash
+        }
+        if (actionEpoch.get() == epochBefore) {
+            if (last != before) panel.pointer.value = null
+            last = before
+        }
+        panel.status.value = when {
+            !panel.control -> tr("Sharing · guide", "공유 중 · 안내")
+            confirmEachStep -> tr("Sharing · ask to act", "공유 중 · 승인 후 조작")
+            else -> tr("Sharing · live", "공유 중 · 실시간")
         }
     }
 
     suspend fun perform(call: LiveCall): String = actionMutex.withLock {
         val stale = "Screen unavailable or changed. Wait for a fresh frame."
         val screen = last
-        if (screen == null && call.name != "open_app") return stale
+        if (screen == null && call.name != "open_app") {
+            runCatching { riskGate.handToUser("Screen is blank or protected (FLAG_SECURE). Please take over.") }
+            return "Screen protected or blank; handed to user (hand_to_user). Do not tap blindly."
+        }
+        if (screen != null && isBlockedPackage(screen.packageName)) {
+            runCatching { riskGate.handToUser("Sensitive banking, UPI, or password screen detected. Please take over.") }
+            return "Blocked sensitive app (${screen.packageName}); handed to user (hand_to_user)."
+        }
         val width = screen?.displayWidth ?: 1
         val height = screen?.displayHeight ?: 1
         val step = call.validate(panel.control, width, height) ?: return "Invalid request."
@@ -230,6 +262,7 @@ internal class LiveScreen(
             return "Highlighted only."
         }
         actionEpoch.incrementAndGet()
+        val prevTreeHash = lastTreeHash
         last = null
         panel.pointer.value = null
         if (confirmEachStep) {
@@ -259,14 +292,93 @@ internal class LiveScreen(
         } finally {
             approved = null
         }
+        // Verify tap outcome via accessibility tree diff before requesting a new screenshot.
+        val after = runCatching { device.confirmationSnapshot() }.getOrNull()
+        val afterTreeHash = after?.let(TreeCompressor::stabilityHash)
+        val treeChanged = prevTreeHash != null && afterTreeHash != null && prevTreeHash != afterTreeHash
+        if (after != null) lastTreeHash = afterTreeHash
         when (result.fact) {
-            is ActionFact.Dispatched, is ActionFact.Checked, ActionFact.AppVisible -> "Dispatched. Verify on the next frame."
+            is ActionFact.Dispatched, is ActionFact.Checked, ActionFact.AppVisible ->
+                if (treeChanged) "Dispatched and verified via UI tree change." else "Dispatched. Verify on the next frame."
             else -> "Blocked or unverified. Do not retry. Leave this step to the user."
         }
     }
 
     companion object {
         val LIVE_LIMITS = ImageLimits(maxEdge = 1280)
+        private const val DHASH_SIDE = 16
+        private const val DHASH_UNCHANGED_MAX_BITS = 6
+
+        /** Deterministic package blocklist for banking, UPI/payment, and password-manager screens. */
+        internal val BLOCKED_PACKAGE_SUBSTRINGS = listOf(
+            "upi", "gpay", "paisa", "phonepe", "paytm", "bhim", "cred", "razorpay",
+            "bank", "sbi", "hdfc", "icici", "axis", "kotak", "paypal", "stripe", "venmo",
+            "1password", "bitwarden", "keepass", "lastpass", "dashlane", "authy", "authenticator",
+        )
+
+        internal fun isBlockedPackage(pkg: String?): Boolean {
+            if (pkg.isNullOrBlank()) return false
+            val lower = pkg.lowercase()
+            return BLOCKED_PACKAGE_SUBSTRINGS.any { lower.contains(it) }
+        }
+
+        /** 16x16 grayscale perceptual difference hash (dHash, 256 bits) — never MD5/SHA-1. */
+        internal fun dHash16(jpeg: ByteArray): BooleanArray? = runCatching {
+            val decoded = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return null
+            val scaled = android.graphics.Bitmap.createScaledBitmap(decoded, DHASH_SIDE + 1, DHASH_SIDE, true)
+            if (scaled !== decoded) decoded.recycle()
+            try {
+                val bits = BooleanArray(DHASH_SIDE * DHASH_SIDE)
+                var idx = 0
+                for (y in 0 until DHASH_SIDE) {
+                    var prev = luma(scaled.getPixel(0, y))
+                    for (x in 1..DHASH_SIDE) {
+                        val cur = luma(scaled.getPixel(x, y))
+                        bits[idx++] = cur > prev
+                        prev = cur
+                    }
+                }
+                bits
+            } finally {
+                scaled.recycle()
+            }
+        }.getOrNull()
+
+        internal fun hammingDistance(a: BooleanArray, b: BooleanArray): Int {
+            val n = minOf(a.size, b.size)
+            var diff = 0
+            for (i in 0 until n) if (a[i] != b[i]) diff++
+            return diff
+        }
+
+        /** Detects FLAG_SECURE / blank frames where sampled pixels are uniformly dark or flat. */
+        internal fun isBlankFrame(jpeg: ByteArray): Boolean = runCatching {
+            val decoded = android.graphics.BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return true
+            val scaled = android.graphics.Bitmap.createScaledBitmap(decoded, DHASH_SIDE, DHASH_SIDE, false)
+            if (scaled !== decoded) decoded.recycle()
+            try {
+                var minLuma = 255
+                var maxLuma = 0
+                for (y in 0 until DHASH_SIDE) {
+                    for (x in 0 until DHASH_SIDE) {
+                        val l = luma(scaled.getPixel(x, y))
+                        if (l < minLuma) minLuma = l
+                        if (l > maxLuma) maxLuma = l
+                    }
+                }
+                (maxLuma - minLuma) <= 4
+            } finally {
+                scaled.recycle()
+            }
+        }.getOrDefault(false)
+
+        private fun luma(pixel: Int): Int {
+            val r = (pixel shr 16) and 0xFF
+            val g = (pixel shr 8) and 0xFF
+            val b = pixel and 0xFF
+            return (r * 299 + g * 587 + b * 114) / 1000
+        }
+
         val MANUAL_GATE = object : UserGate {
             override suspend fun confirm(category: RiskCategory, summary: String) = false
             override suspend fun ask(question: String, options: List<String>) = error("Manual action required")

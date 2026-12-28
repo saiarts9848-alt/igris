@@ -123,6 +123,7 @@ data class ModelOptions(
     val promptCacheKey: String? = null,
     val verbosity: String? = null,
     val useSocket: Boolean = false,
+    val maxOutputTokens: Int? = null,
 )
 
 interface ModelAuth {

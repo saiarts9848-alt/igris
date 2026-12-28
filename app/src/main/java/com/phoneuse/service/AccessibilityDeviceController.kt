@@ -987,7 +987,7 @@ class AccessibilityDeviceController(
 
         const val GESTURE_SLACK_MS = 2000L
         const val SCREENSHOT_TIMEOUT_MS = 3000L
-        const val SOM_JPEG_QUALITY = 50
+        const val SOM_JPEG_QUALITY = 75
         val SOM_PALETTE = intArrayOf(
             Color.rgb(211, 47, 47),   // Red
             Color.rgb(21, 101, 192),  // Blue

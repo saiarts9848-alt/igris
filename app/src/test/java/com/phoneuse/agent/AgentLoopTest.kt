@@ -506,7 +506,7 @@ class AgentLoopTest {
             "com.test.app", 1080, 2400,
             listOf(button("Home", 100), button("Search", 200), button("Library", 300), button("Profile", 400)),
         )
-        val dev = FakeDeviceController(listOf(sparse, rich))
+        val dev = FakeDeviceController(listOf(sparse, sparse, rich))
         val ex = ToolExecutor(dev, FakeUserGate(), screenshots = true, treeFirst = true)
         val model = FakeModelClient(listOf(tap(), finish()))
         AgentLoop(model, ex, SteeringQueue()).run(emptyList(), "t", observeFirst = true).toList()

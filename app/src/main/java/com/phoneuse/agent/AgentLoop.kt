@@ -170,7 +170,25 @@ class AgentLoop(
     private val lookupModel: ModelClient? = null,
     private val prefetchLaunch: Boolean = true,
     private val enableSpeculation: Boolean = true,
+    private val leanTools: Boolean = false,
+    private val localRouter: Boolean = false,
 ) {
+    /** Reflection-friendly constructor for lean-mode callers and E2E tests. */
+    constructor(
+        model: ModelClient,
+        executor: ToolExecutor,
+        steering: SteeringQueue,
+        describePreviousStep: Boolean,
+        leanTools: Boolean,
+    ) : this(
+        model = model,
+        executor = executor,
+        steering = steering,
+        maxSteps = 300,
+        describePreviousStep = describePreviousStep,
+        leanTools = leanTools,
+    )
+
     private val helper = helperModel?.let { Helper(it, executor) }
 
     /**
@@ -186,6 +204,8 @@ class AgentLoop(
         .map { if (plans != null) ActionReceipt.offer(it) else it }
         .filter { (it.name != "delegate" || helper != null) && (it.name != StepNoteModule.NAME || describePreviousStep) } +
         listOfNotNull(RouteReplay.SPEC.takeIf { routes != null })
+    /** Computed once per run so tool prefix stays constant for Gemini prompt caching. */
+    private var activeTools: List<com.phoneuse.model.ToolSpec> = tools
 
     /**
      * Runs one user [message] on top of the earlier conversation [history]. With [observeFirst] the current
@@ -209,6 +229,7 @@ class AgentLoop(
         note: String? = null,
     ): Flow<AgentEvent> = flow {
         val failure = try {
+            activeTools = if (leanTools) filterLeanTools(tools, message) else tools
             executor.steering = steering
             if (attached) executor.markThirdParty()
             // The user's own words, which a send's user_authorized is checked against once the run read other text.
@@ -244,6 +265,14 @@ class AgentLoop(
         attached: Boolean,
     ) {
         val input = ArrayList<InputItem>(history)
+        if (localRouter && !attached && images.isEmpty() && !observeFirst && message.length <= 160) {
+            val local = executor.tryLocalRoute(message)
+            if (local != null) {
+                emit(AgentEvent.DeviceUse)
+                emit(AgentEvent.Finished(local.summary, local.stayInApp))
+                return
+            }
+        }
         val progress = StepProgress { emit(it) }
         val observations = StepObservations(describePreviousStep)
         note?.takeIf { it.isNotBlank() }?.let { input += InputItem.DeveloperText(it) }
@@ -831,7 +860,7 @@ class AgentLoop(
         onSearch: (WebSearchCall) -> Unit,
         onRetry: () -> Unit,
     ): ModelTurn = try {
-        val currentTools = if (offerLookup) tools + LookupPlanner.spec else tools
+        val currentTools = if (offerLookup) activeTools + LookupPlanner.spec else activeTools
         if (planner == null && model is FallbackModelClient) {
             model.nextWithRetry(runInstructions, input, currentTools, onTextDelta, onSearch, onRetry, random)
         } else {
@@ -1008,6 +1037,38 @@ class AgentLoop(
 
         /** Lean [inputBudgetChars] for Gemini free-tier / rate-limited runs. */
         const val GEMINI_INPUT_BUDGET_CHARS = 45_000
+
+        private val LEAN_CORE_TOOLS = setOf(
+            "tap", "long_press", "type_text", "scroll", "swipe", "press_key",
+            "open_app", "open_uri", "list_apps", "get_screen", "screenshot", "wait",
+            "batch", "ask_user", "hand_to_user", "finish",
+            "device_status", "flashlight", "set_volume", "media_control",
+        )
+        private val FILE_KW = Regex("(?i)\\b(file|folder|dir|directory|move|copy|rename|trash|download|storage|파일|폴더|이동|복사|이름|휴지통)\\b")
+        private val ALARM_KW = Regex("(?i)\\b(alarm|timer|wake|countdown|알람|타이머|기상)\\b")
+        private val ROUTINE_KW = Regex("(?i)\\b(routine|schedule|every day|automate|remind|루틴|자동화|매일|리마인더|알림 예약)\\b")
+        private val PLACE_KW = Regex("(?i)\\b(map|route|directions|nearby|location|place|geocode|weather|지도|길찾기|근처|위치|장소|날씨)\\b")
+        private val PEOPLE_KW = Regex("(?i)\\b(contact|call|sms|text|message|phone number|연락처|전화|문자|메시지)\\b")
+        private val CALENDAR_KW = Regex("(?i)\\b(calendar|event|meeting|schedule|일정|캘린더|회의)\\b")
+        private val PHOTO_KW = Regex("(?i)\\b(photo|picture|gallery|album|wallpaper|사진|갤러리|앨범|배경화면)\\b")
+        private val MEMORY_KW = Regex("(?i)\\b(remember|forget|recall|past chat|기억|잊어|지난 대화)\\b")
+
+        /**
+         * Filters tools in-order (preserving ToolRegistry order for cache stability) to core UI/navigation tools
+         * plus only the optional domain groups matched by [message].
+         */
+        internal fun filterLeanTools(all: List<com.phoneuse.model.ToolSpec>, message: String): List<com.phoneuse.model.ToolSpec> {
+            val allowed = HashSet(LEAN_CORE_TOOLS)
+            if (FILE_KW.containsMatchIn(message)) allowed += setOf("list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files")
+            if (ALARM_KW.containsMatchIn(message)) allowed += setOf("set_alarm", "set_timer", "next_alarm")
+            if (ROUTINE_KW.containsMatchIn(message)) allowed += setOf("make_routine", "remind_at")
+            if (PLACE_KW.containsMatchIn(message)) allowed += setOf("get_location", "geocode", "open_route")
+            if (PEOPLE_KW.containsMatchIn(message)) allowed += setOf("find_contact", "create_contact", "add_contact", "call", "send_sms", "recent_calls", "read_notifications", "reply_notification")
+            if (CALENDAR_KW.containsMatchIn(message)) allowed += setOf("calendar_list", "calendar_add")
+            if (PHOTO_KW.containsMatchIn(message)) allowed += setOf("photos_find", "photos_look", "photos_album", "set_wallpaper")
+            if (MEMORY_KW.containsMatchIn(message)) allowed += setOf("remember", "forget", "recall", "search_conversations")
+            return all.filter { it.name in allowed }
+        }
 
         /** A trim goes down to this share of the budget, so the next one is many steps away. */
         const val TRIM_TARGET = 0.6

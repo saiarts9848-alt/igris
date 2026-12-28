@@ -113,6 +113,7 @@ internal class LiveAudio {
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             val buffer = ByteArray(CHUNK_BYTES)
             var filled = 0
+            var vadHangover = 0
             while (isActive) {
                 val n = recorder.read(buffer, filled, CHUNK_BYTES - filled, AudioRecord.READ_NON_BLOCKING)
                 check(n >= 0)
@@ -122,7 +123,14 @@ internal class LiveAudio {
                         val frame = buffer.copyOf(CHUNK_BYTES)
                         filled = 0
                         onLevel(processMicFrame(frame, frame.size, onSpeechBargeIn))
-                        send(frame)
+                        val rms = computeRms(frame, frame.size)
+                        if (rms >= VAD_RMS_THRESHOLD) {
+                            vadHangover = VAD_HANGOVER_FRAMES
+                            send(frame)
+                        } else if (vadHangover > 0) {
+                            vadHangover--
+                            send(frame)
+                        }
                         continue
                     }
                 }
@@ -131,7 +139,9 @@ internal class LiveAudio {
             if (filled > 0) {
                 val tail = buffer.copyOf(filled)
                 onLevel(processMicFrame(tail, tail.size, onSpeechBargeIn))
-                send(tail)
+                if (computeRms(tail, tail.size) >= VAD_RMS_THRESHOLD || vadHangover > 0) {
+                    send(tail)
+                }
             }
         } finally {
             smoothedLevel = 0f
@@ -204,6 +214,8 @@ internal class LiveAudio {
         const val CHUNK_BYTES = 3_200
         const val BARGE_IN_RMS_THRESHOLD = 1_200.0
         const val BARGE_IN_CONSECUTIVE_FRAMES = 2
+        const val VAD_RMS_THRESHOLD = 450.0
+        const val VAD_HANGOVER_FRAMES = 5
         private const val PLAY_TAIL_MS = 300L
 
         internal fun computeRms(pcm16Le: ByteArray, length: Int = pcm16Le.size): Double {

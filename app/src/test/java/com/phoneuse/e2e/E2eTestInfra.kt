@@ -165,6 +165,8 @@ class E2eFakeDevice(snapshots: List<ScreenSnapshot>) : DeviceController {
         return snapshotHook?.invoke(snapshots[i]) ?: snapshots[i]
     }
 
+    override suspend fun canCaptureScreen(): Boolean = screenshotBytes != null
+
     override suspend fun screenshot(limits: ImageLimits): Screenshot? {
         calls += "screenshot()"
         requestedLimits += limits

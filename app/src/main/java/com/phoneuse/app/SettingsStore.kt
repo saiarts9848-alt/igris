@@ -507,12 +507,21 @@ class SettingsStore internal constructor(
         /** The fast helper's model: quick, with a large quota. */
         const val HELPER_MODEL = ROUTINE_LIGHT_MODEL
         /**
-         * Default reasoning effort for Gemini (`"none"`, disabling thinking tokens on `gemini-2.5-flash-lite`);
+         * Default reasoning effort for Gemini (`"none"`, constant per session to preserve prefix cache on `gemini-3.5-flash-lite`);
          * non-Gemini providers use [reasoningEffort] (`"low"`).
          */
         const val REASONING_EFFORT = "none"
+        const val GEMINI_ROUTINE_MAX_OUTPUT_TOKENS = 256
+        const val GEMINI_COMPLEX_MAX_OUTPUT_TOKENS = 512
 
         fun reasoningEffort(mode: AuthMode?): String = if (mode == AuthMode.GEMINI) REASONING_EFFORT else "low"
+
+        fun maxOutputTokens(mode: AuthMode?, routine: Boolean): Int? =
+            if (mode == AuthMode.GEMINI) {
+                if (routine) GEMINI_ROUTINE_MAX_OUTPUT_TOKENS else GEMINI_COMPLEX_MAX_OUTPUT_TOKENS
+            } else {
+                null
+            }
         const val KEY_API = "api_key"
         const val KEY_GROQ = "groq_api_key"
         const val DEFAULT_LIVE_MODEL = "gemini-live-1"

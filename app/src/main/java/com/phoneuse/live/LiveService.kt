@@ -76,6 +76,31 @@ class LiveService : Service() {
             access === PhoneUseAccessibilityService.instance && overlay === access.overlay && !overlay.isClosed
         check(available() && access.isConnectionLive())
         overlay.showLive(panel) { job?.cancel() }
+        var screenOffStopJob: Job? = null
+        val screenReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        screenOffStopJob?.cancel()
+                        screenOffStopJob = launch {
+                            delay(SCREEN_OFF_STOP_MS)
+                            job?.cancel()
+                        }
+                    }
+                    Intent.ACTION_SCREEN_ON -> {
+                        screenOffStopJob?.cancel()
+                        screenOffStopJob = null
+                    }
+                }
+            }
+        }
+        registerReceiver(
+            screenReceiver,
+            android.content.IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            },
+        )
         try {
             val settings = AppGraph.settings
             val keys = settings.geminiKeys()
@@ -83,7 +108,7 @@ class LiveService : Service() {
             val liveModel = settings.liveModel.first()
             val primaryKey = keys.first()
             launch {
-                while (available()) delay(200)
+                while (access === PhoneUseAccessibilityService.instance && overlay === access.overlay && !overlay.isClosed) delay(200)
                 job?.cancel()
             }
             launch {
@@ -146,6 +171,8 @@ class LiveService : Service() {
                 lastError?.let { throw it }
             }
         } finally {
+            screenOffStopJob?.cancel()
+            runCatching { unregisterReceiver(screenReceiver) }
             overlay.hide()
         }
     }
@@ -178,5 +205,6 @@ class LiveService : Service() {
         const val CONTROL = "control"
         private const val STOP = "com.phoneuse.live.STOP"
         private const val NOTIFICATION_ID = 0x5012
+        private const val SCREEN_OFF_STOP_MS = 30_000L
     }
 }

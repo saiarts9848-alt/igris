@@ -95,26 +95,8 @@ class E2eM3ContractsTest {
         return AgentPrompt.instructions(CoordinateFormat.NORMALIZED_1000, images = true)
     }
 
-    private fun createLeanLoop(model: E2eScriptedModel, executor: ToolExecutor): AgentLoop {
-        val ctor = AgentLoop::class.java.constructors.firstOrNull { c ->
-            c.parameters.any { it.name in setOf("lean", "leanTools", "filterTools") && it.type == Boolean::class.javaPrimitiveType }
-        }
-        if (ctor != null) {
-            val args = ctor.parameters.map { p ->
-                when (p.name) {
-                    "model" -> model
-                    "executor" -> executor
-                    "steering" -> SteeringQueue()
-                    "describePreviousStep" -> false
-                    "lean", "leanTools", "filterTools" -> true
-                    else -> null
-                }
-            }.toTypedArray()
-            return runCatching { ctor.newInstance(*args) as AgentLoop }.getOrNull()
-                ?: AgentLoop(model, executor, SteeringQueue(), describePreviousStep = false)
-        }
-        return AgentLoop(model, executor, SteeringQueue(), describePreviousStep = false)
-    }
+    private fun createLeanLoop(model: E2eScriptedModel, executor: ToolExecutor): AgentLoop =
+        AgentLoop(model, executor, SteeringQueue(), describePreviousStep = false, leanTools = true)
 
     /** Feature 9: Lean Gemini prompt reduces chars and guides open_uri [FAIL_UNTIL_M3] */
     @Test fun f9_leanGeminiPromptReducesCharsAndGuidesOpenUri() {

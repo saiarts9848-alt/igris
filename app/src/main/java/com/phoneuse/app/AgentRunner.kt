@@ -476,6 +476,7 @@ class AgentRunner(
                 webSearch = webSearch,
                 promptCacheKey = "phoneuse-conversation-$id",
                 verbosity = personalization.length.verbosity,
+                maxOutputTokens = SettingsStore.maxOutputTokens(backend.mode, routine = source == Source.ROUTINE),
             )
             // The instructions stay the same from message to message (prompt cache); the matching memories
             // go in a developer message just before this one.
@@ -485,9 +486,14 @@ class AgentRunner(
             // The model always gets the whole screen: screenshots as well as its text and structure.
             val images = true
             val vision = ModelProviders.vision(backend.mode, options.model)
+            val baseInstructions = if (backend.mode == AuthMode.GEMINI) {
+                AgentPrompt.leanInstructions(vision.format, images)
+            } else {
+                AgentPrompt.instructions(vision.format, images)
+            }
             val instructions = AgentPrompt.build(
                 personalization, policy.inject, policy.offerRemember, webSearch,
-                AgentPrompt.instructions(vision.format, images),
+                baseInstructions,
             )
             val primaryClient = backend.client(options.copy(useSocket = true), http)
             val fallbackBackends = settings.fallbackBackends(backend)
@@ -506,6 +512,7 @@ class AgentRunner(
                                         effort = SettingsStore.reasoningEffort(fb.mode),
                                         webSearch = webSearch && ModelProviders.supportsWebSearch(fb.mode),
                                         useSocket = false,
+                                        maxOutputTokens = SettingsStore.maxOutputTokens(fb.mode, routine = source == Source.ROUTINE),
                                     ),
                                     http,
                                 ),
@@ -521,6 +528,7 @@ class AgentRunner(
                     options.copy(
                         model = light, effort = SettingsStore.reasoningEffort(backend.mode), webSearch = false,
                         promptCacheKey = options.promptCacheKey?.let { "$it-helper" }, verbosity = null,
+                        maxOutputTokens = SettingsStore.maxOutputTokens(backend.mode, routine = true),
                     ),
                     http,
                 )
@@ -605,6 +613,8 @@ class AgentRunner(
                     options.copy(effort = SettingsStore.reasoningEffort(backend.mode), useSocket = true, webSearch = false, verbosity = null), http,
                 ).also { (it as? com.phoneuse.model.OpenAiResponsesClient)?.standby = socketStandby } else null,
                 enableSpeculation = loopConfig.speculation,
+                leanTools = backend.mode == AuthMode.GEMINI,
+                localRouter = backend.mode == AuthMode.GEMINI,
             )
             steering = updates
             loop.run(history, message.text, observeFirst = source == Source.ASSIST, images = message.images, attached = attachments.isNotEmpty(), note = memoryNote).collect { event ->

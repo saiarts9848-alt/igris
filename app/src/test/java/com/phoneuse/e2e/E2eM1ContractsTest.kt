@@ -89,7 +89,7 @@ class E2eM1ContractsTest {
     @Test fun f2_lookupPlannerNotInvokedWhenDisabledForGemini() = runBlocking {
         val settings = SettingsStore(E2eMemoryPrefs(), E2eSecretBox())
         assertEquals(AuthMode.GEMINI, settings.authMode.first())
-        assertEquals("gemini-2.5-flash-lite", ModelProviders.lightModel(AuthMode.GEMINI))
+        assertEquals("gemini-3.5-flash-lite", ModelProviders.lightModel(AuthMode.GEMINI))
 
         val cfg = AgentRunner.loopConfigFor(AuthMode.GEMINI)
         assertFalse("Gemini loopConfigFor must disable LookupPlanner", cfg.allowLookupPlanner)

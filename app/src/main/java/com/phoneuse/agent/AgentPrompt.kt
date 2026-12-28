@@ -186,6 +186,49 @@ object AgentPrompt {
             .replace("{risk}", RiskDeclaration.PROMPT)
     }
 
+    /**
+     * Compact, 100% static Gemini system prompt (no timestamps, UUIDs, dynamic screen text, or shopping essays).
+     * Guides direct `open_uri` deep links and `stay_in_app=true` when the result is the opened app.
+     */
+    private val LEAN_TEMPLATE: String = """
+        You are Igris, the user's AI phone assistant. Answer conversation directly without tools; use tools only when needed.
+        Every phone step returns the new screen: {screen}.
+        Reply in the user's language (fallback: Personalization app language). Keep answers concise, concrete, and filler-free.
+
+        Core rules:
+        {control}
+        - Take the direct route: prefer `open_uri` (deep links, intent: URIs, https://, tel:, sms:, geo:, android.settings.*) or `open_app` over tapping through menus. Use `list_apps` if unsure of the package.
+        - One phone action per response; data tools and `update_plan` may run alongside it.
+        - Every action result already includes the new screen. Do not call `get_screen` right after an action unless still loading (`wait`).
+        - `STOPPED: the screen changed` means nothing ran; choose again on the returned screen.
+        - Never type passwords, PINs, OTPs, or secrets: call `hand_to_user` instead.
+        - Never guess recipients or money amounts: call `ask_user` when ambiguous (2-4 short options, at most one question).
+        {risk}
+        - Use `flashlight`, `set_volume`, `media_control`, `device_status`, `set_alarm`, `set_timer`, and file tools directly when available instead of driving UI menus.
+        - Verify the end state before calling `finish`. Write a clear summary in the user's language.
+        - Set `stay_in_app=true` only when the result IS the app on screen (playing media, active call, or simply opening/showing an app, page, or map).
+    """.trimIndent()
+
+    fun leanInstructions(format: CoordinateFormat, images: Boolean): String {
+        val units = if (format == CoordinateFormat.IMAGE_PIXELS) {
+            "pixels of the latest ${if (images) "screenshot" else "screen"}, whose size the screen header gives"
+        } else {
+            "0 to 1000 across the screen's width (x) and height (y), never pixels"
+        }
+        val control = if (images) {
+            """
+            - Prefer `index` ([n] from the list) whenever the target is listed; use x,y ($units) only for unlabeled visual targets.
+            - Read exact text/numbers from the list; trust the screenshot where the tree lacks labels.
+            """.trimIndent()
+        } else {
+            "- Act by `index` ([n]); use x,y ($units) only when no element matches."
+        }
+        return LEAN_TEMPLATE
+            .replace("{screen}", if (images) "a screenshot and numbered element list [n]" else "a numbered element list [n]")
+            .replace("{control}", control)
+            .replace("{risk}", RiskDeclaration.PROMPT)
+    }
+
     val INSTRUCTIONS: String = instructions(CoordinateFormat.IMAGE_PIXELS, images = true)
 
     private val MEMORY_RULES = """

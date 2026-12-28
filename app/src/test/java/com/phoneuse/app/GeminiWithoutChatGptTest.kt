@@ -81,7 +81,7 @@ class GeminiWithoutChatGptTest {
         val settings = SettingsStore(MemoryPrefs(), box)
         assertEquals(AuthMode.GEMINI, settings.authMode.first())
         assertEquals(ModelProviders.GEMINI_DEFAULT, settings.model.first())
-        assertEquals(listOf("gemini-2.5-flash-lite", "gemini-flash-latest"), ModelProviders.presets(AuthMode.GEMINI))
+        assertEquals(listOf("gemini-3.5-flash-lite", "gemini-flash-latest"), ModelProviders.presets(AuthMode.GEMINI))
         assertFalse(settings.confirmSend.first())
         assertTrue(settings.geminiLive.first())
         assertTrue(settings.voiceAutoSend.first())

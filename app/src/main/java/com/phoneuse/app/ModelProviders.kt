@@ -27,7 +27,7 @@ object ModelProviders {
 
     /** Fallbacks until the user picks from the provider's own list. */
     const val GROK_DEFAULT = "grok-4"
-    const val GEMINI_DEFAULT = "gemini-2.5-flash-lite"
+    const val GEMINI_DEFAULT = "gemini-3.5-flash-lite"
     val GEMINI_PRESETS = listOf(GEMINI_DEFAULT, "gemini-flash-latest")
 
     const val XAI_BASE_URL = "https://api.x.ai/v1/"

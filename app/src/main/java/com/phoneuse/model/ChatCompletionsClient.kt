@@ -127,6 +127,7 @@ class ChatCompletionsClient(
             put("stream", true)
             if (usage) put("stream_options", buildJsonObject { put("include_usage", true) })
             effort?.let { put("reasoning_effort", it) }
+            options.maxOutputTokens?.let { put("max_tokens", it) }
         }.toString()
 
     private fun messages(instructions: String, input: List<InputItem>): JsonArray = buildJsonArray {

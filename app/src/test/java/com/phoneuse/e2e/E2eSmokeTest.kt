@@ -47,7 +47,7 @@ class E2eSmokeTest {
     @Test fun smokeGeminiDefaultsAndEndpoint() = runBlocking {
         val settings = SettingsStore(E2eMemoryPrefs(), E2eSecretBox())
         assertEquals(AuthMode.GEMINI, settings.authMode.first())
-        assertEquals("gemini-2.5-flash-lite", settings.model.first())
+        assertEquals("gemini-3.5-flash-lite", settings.model.first())
         val endpoint = ModelProviders.endpoint(AuthMode.GEMINI)
         assertNotNull(endpoint)
         assertTrue(endpoint!!.baseUrl.contains("generativelanguage.googleapis.com"))

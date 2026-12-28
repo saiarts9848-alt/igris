@@ -453,6 +453,43 @@ class ToolExecutor(
         return screenResult("", refresh())
     }
 
+    /** Attempts a 0-LLM-call local intent dispatch; returns the finished [LocalCommandRouter.LocalRoute] or null. */
+    internal suspend fun tryLocalRoute(message: String): LocalCommandRouter.LocalRoute? {
+        val apps = runCatching { device.installedApps() }.getOrElse { return null }
+        val route = LocalCommandRouter.tryRoute(message, apps) ?: return null
+        val ok = when (val action = route.action) {
+            is LocalCommandRouter.LocalAction.OpenApp -> device.launchApp(action.packageName, fresh = false)
+            is LocalCommandRouter.LocalAction.OpenUri -> {
+                val uriOk = device.openUri(action.uri)
+                if (!uriOk && action.packageName != null) device.launchApp(action.packageName, fresh = false) else uriOk
+            }
+            is LocalCommandRouter.LocalAction.Flashlight -> {
+                val args = JsonObject(mapOf("on" to JsonPrimitive(action.on))).toString()
+                !execute(InputItem.FunctionCall("local_flash", "flashlight", args), null).output.startsWith("ERROR")
+            }
+            is LocalCommandRouter.LocalAction.Volume -> {
+                val map = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
+                map["action"] = JsonPrimitive(action.action)
+                action.level?.let { map["level"] = JsonPrimitive(it) }
+                !execute(InputItem.FunctionCall("local_vol", "set_volume", JsonObject(map).toString()), null).output.startsWith("ERROR")
+            }
+            is LocalCommandRouter.LocalAction.Media -> {
+                val args = JsonObject(mapOf("command" to JsonPrimitive(action.command))).toString()
+                !execute(InputItem.FunctionCall("local_media", "media_control", args), null).output.startsWith("ERROR")
+            }
+            is LocalCommandRouter.LocalAction.Alarm -> {
+                val args = JsonObject(mapOf("hour" to JsonPrimitive(action.hour), "minute" to JsonPrimitive(action.minute))).toString()
+                !execute(InputItem.FunctionCall("local_alarm", "set_alarm", args), null).output.startsWith("ERROR")
+            }
+            is LocalCommandRouter.LocalAction.Timer -> {
+                val args = JsonObject(mapOf("seconds" to JsonPrimitive(action.seconds))).toString()
+                !execute(InputItem.FunctionCall("local_timer", "set_timer", args), null).output.startsWith("ERROR")
+            }
+            null -> false
+        }
+        return if (ok) route else null
+    }
+
     /**
      * [current] may be null; a tool that needs the screen then observes first. [fromHelper]: the delegate helper
      * made the call; its user_authorized never counts (it did not see what the user wrote).
@@ -1841,7 +1878,9 @@ class ToolExecutor(
         val size = image?.size ?: vision.limits.fit(screen.displayWidth, screen.displayHeight)
         val shown = screen.shownIn(CoordinateSpace(vision.format, size, ImageSize(screen.displayWidth, screen.displayHeight)))
         val jpeg = image?.let { shot ->
-            val boxes = SetOfMark.boxes(shown, shot.size)
+            val richTree = shown.elements.size >= TREE_FIRST_MIN_ELEMENTS &&
+                shown.labels.values.count { it.isNotBlank() } >= TREE_FIRST_MIN_LABELED
+            val boxes = if (treeFirst && richTree) emptyList() else SetOfMark.boxes(shown, shot.size)
             shot.renderWithBoxes(boxes, device::annotateScreenshot)
         }
         return ToolResult(prefix + shown.shownText, shown, jpeg, null, fact = ActionFact.Read)

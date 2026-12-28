@@ -25,17 +25,28 @@ class Screenshot(
 ) {
     constructor(jpeg: ByteArray, size: ImageSize) : this(rawJpeg = jpeg, size = size)
 
+    private var consumed = false
+
     val jpeg: ByteArray by lazy(LazyThreadSafetyMode.NONE) {
-        rawJpeg ?: render!!.invoke(emptyList())
+        rawJpeg ?: run {
+            consumed = true
+            render!!.invoke(emptyList())
+        }
     }
 
     internal fun renderWithBoxes(
         boxes: List<MarkBox>,
         fallbackAnnotate: (ByteArray, ImageSize, List<MarkBox>) -> ByteArray,
-    ): ByteArray = render?.invoke(boxes) ?: fallbackAnnotate(jpeg, size, boxes)
+    ): ByteArray = render?.let {
+        consumed = true
+        it.invoke(boxes)
+    } ?: fallbackAnnotate(jpeg, size, boxes)
 
     internal fun recycle() {
-        discard?.invoke()
+        if (!consumed) {
+            consumed = true
+            discard?.invoke()
+        }
     }
 }
 
