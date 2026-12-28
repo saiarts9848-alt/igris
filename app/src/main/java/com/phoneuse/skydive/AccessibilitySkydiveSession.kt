@@ -285,8 +285,10 @@ internal class AccessibilitySkydiveSession(
             }
         if (window != null && Build.VERSION.SDK_INT >= 34) {
             service.takeScreenshotOfWindow(window, CAPTURE_EXECUTOR, callback)
-        } else {
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             service.takeScreenshot(Display.DEFAULT_DISPLAY, CAPTURE_EXECUTOR, callback)
+        } else {
+            if (cont.isActive) cont.resume(Shot.Failed(-1))
         }
     }
 

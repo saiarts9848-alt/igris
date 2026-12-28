@@ -198,7 +198,9 @@ class PhoneUseSession(context: Context) : VoiceInteractionSession(context) {
             // soft input mode it requests; asking for it states what the layout depends on for every version.
             // Padding or fitting the window for the keyboard as well moves the sheet twice.
             setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_PAN)
-            setDecorFitsSystemWindows(false)
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                setDecorFitsSystemWindows(false)
+            }
         }
     }
 
@@ -648,8 +650,17 @@ private suspend fun loadSuggestions(): AssistSuggestions {
         AssistSuggester.suggest {
             val backend = AppGraph.runner.automaticBackend() ?: return@suggest null
             val screen = withContext(Dispatchers.Default) {
-                val bounds = service.getSystemService(WindowManager::class.java).currentWindowMetrics.bounds
-                TreeCompressor.compress(AccessibilityTreeReader(service).snapshot(bounds.width(), bounds.height())).text
+                val wm = service.getSystemService(WindowManager::class.java)
+                val (w, h) = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+                    val b = wm.currentWindowMetrics.bounds
+                    b.width() to b.height()
+                } else {
+                    val dm = android.util.DisplayMetrics()
+                    @Suppress("DEPRECATION")
+                    wm.defaultDisplay.getRealMetrics(dm)
+                    dm.widthPixels to dm.heightPixels
+                }
+                TreeCompressor.compress(AccessibilityTreeReader(service).snapshot(w, h)).text
             }
             // A light call: the light preset, effort low, never the priority tier, whatever the chat uses.
             val model = backend.client(

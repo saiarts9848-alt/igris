@@ -157,9 +157,11 @@ internal class SkydiveBubble(
         PixelFormat.TRANSLUCENT,
     ).apply {
         title = name
-        fitInsetsTypes = INSETS
-        isFitInsetsIgnoringVisibility = true
-        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            fitInsetsTypes = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
+            isFitInsetsIgnoringVisibility = true
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
     }
 
     fun show(scope: CoroutineScope) {
@@ -376,10 +378,17 @@ internal class SkydiveBubble(
 
     /** The part of the screen the window may be in: what the system bars and the cutout leave. */
     private fun screen(): Rect {
-        val metrics = manager.currentWindowMetrics
-        val bars = metrics.windowInsets.getInsetsIgnoringVisibility(INSETS)
-        // Rect.inset(Insets) needs Android 12; this runs on 11 too.
-        return metrics.bounds.apply { set(left + bars.left, top + bars.top, right - bars.right, bottom - bars.bottom) }
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val metrics = manager.currentWindowMetrics
+            val bars = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            // Rect.inset(Insets) needs Android 12; this runs on 11 too.
+            metrics.bounds.apply { set(left + bars.left, top + bars.top, right - bars.right, bottom - bars.bottom) }
+        } else {
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            manager.defaultDisplay.getRealMetrics(dm)
+            Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        }
     }
 
     private fun setFlag(flag: Int, on: Boolean, vararg windows: WindowManager.LayoutParams) {
@@ -472,8 +481,6 @@ internal class SkydiveBubble(
     }
 
     private companion object {
-        val INSETS = WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout()
-
         /** Time for the input dispatcher to take the new window flags (OverlayManager waits the same way). */
         const val FLAGS_APPLY_MS = 60L
         const val FOCUS_MS = 120L

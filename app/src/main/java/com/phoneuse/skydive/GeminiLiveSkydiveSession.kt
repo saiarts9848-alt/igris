@@ -148,9 +148,19 @@ internal class BubbleSkydiveHost(
     override fun isTyping(): Boolean = bubble.typing.value
 
     private fun currentDisplay(): SkydiveDisplay {
-        val bounds = windowManager.currentWindowMetrics.bounds
-        val w = bounds.width().coerceAtLeast(1)
-        val h = bounds.height().coerceAtLeast(1)
+        val w: Int
+        val h: Int
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val bounds = windowManager.currentWindowMetrics.bounds
+            w = bounds.width().coerceAtLeast(1)
+            h = bounds.height().coerceAtLeast(1)
+        } else {
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            windowManager.defaultDisplay.getRealMetrics(dm)
+            w = dm.widthPixels.coerceAtLeast(1)
+            h = dm.heightPixels.coerceAtLeast(1)
+        }
         return SkydiveDisplay(w, h, w, h)
     }
 }

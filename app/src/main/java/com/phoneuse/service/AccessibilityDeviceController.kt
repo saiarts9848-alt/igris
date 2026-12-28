@@ -80,8 +80,17 @@ class AccessibilityDeviceController(
     private suspend fun <T> passThrough(starts: List<Pair<Int, Int>>, block: suspend () -> T): T =
         overlay.let { o -> if (o != null) o.passThrough(starts, block) else block() }
 
-    private fun displayBounds(s: PhoneUseAccessibilityService): Rect =
-        (s.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics.bounds
+    private fun displayBounds(s: PhoneUseAccessibilityService): Rect {
+        val wm = s.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            wm.currentWindowMetrics.bounds
+        } else {
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            Rect(0, 0, dm.widthPixels, dm.heightPixels)
+        }
+    }
 
     /**
      * A screen read: when it started and finished (uptime ms) and what it saw ([snap] may be truncated); its
@@ -430,8 +439,11 @@ class AccessibilityDeviceController(
     private suspend fun takeScreenshotOnce(s: PhoneUseAccessibilityService, copyPixels: Boolean): ShotResult =
         withTimeoutOrNull(SCREENSHOT_TIMEOUT_MS) { takeScreenshotUnbounded(s, copyPixels) } ?: ShotResult.Error(-2)
 
-    private suspend fun takeScreenshotUnbounded(s: PhoneUseAccessibilityService, copyPixels: Boolean): ShotResult =
-        suspendCancellableCoroutine { cont ->
+    private suspend fun takeScreenshotUnbounded(s: PhoneUseAccessibilityService, copyPixels: Boolean): ShotResult {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            return ShotResult.Error(-1)
+        }
+        return suspendCancellableCoroutine { cont ->
             s.takeScreenshot(
                 Display.DEFAULT_DISPLAY,
                 SHOT_EXECUTOR,
@@ -462,6 +474,7 @@ class AccessibilityDeviceController(
                 },
             )
         }
+    }
 
     override suspend fun tap(x: Int, y: Int): Boolean {
         overlay?.showTouch(x, y)
@@ -549,17 +562,28 @@ class AccessibilityDeviceController(
 
     /** The screen and its system gesture strips, at least [EDGE_SIDE_DP] / [EDGE_TOP_DP] / [EDGE_BOTTOM_DP] wide. */
     private fun edges(s: PhoneUseAccessibilityService): EdgeGuard.Edges {
-        val metrics = (s.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics
-        val gestures = metrics.windowInsets.getInsets(WindowInsets.Type.systemGestures())
         val density = s.resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
-        return EdgeGuard.Edges(
-            metrics.bounds.width(),
-            metrics.bounds.height(),
-            side = maxOf(gestures.left, gestures.right, dp(EDGE_SIDE_DP)),
-            top = maxOf(gestures.top, dp(EDGE_TOP_DP)),
-            bottom = maxOf(gestures.bottom, dp(EDGE_BOTTOM_DP)),
-        )
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val metrics = (s.getSystemService(Context.WINDOW_SERVICE) as WindowManager).currentWindowMetrics
+            val gestures = metrics.windowInsets.getInsets(WindowInsets.Type.systemGestures())
+            EdgeGuard.Edges(
+                metrics.bounds.width(),
+                metrics.bounds.height(),
+                side = maxOf(gestures.left, gestures.right, dp(EDGE_SIDE_DP)),
+                top = maxOf(gestures.top, dp(EDGE_TOP_DP)),
+                bottom = maxOf(gestures.bottom, dp(EDGE_BOTTOM_DP)),
+            )
+        } else {
+            val bounds = displayBounds(s)
+            EdgeGuard.Edges(
+                bounds.width(),
+                bounds.height(),
+                side = dp(EDGE_SIDE_DP),
+                top = dp(EDGE_TOP_DP),
+                bottom = dp(EDGE_BOTTOM_DP),
+            )
+        }
     }
 
     private fun keepOffEdges(s: PhoneUseAccessibilityService, stroke: EdgeGuard.Stroke): EdgeGuard.Stroke {

@@ -491,13 +491,23 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         if (handoffId == null) return
         val v = dock ?: return
         val p = dockParams ?: return
-        val metrics = wm.currentWindowMetrics
-        val display = metrics.bounds
-        val insets = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-        val area = Bounds(
-            display.left + insets.left, display.top + insets.top,
-            display.right - insets.right, display.bottom - insets.bottom,
-        )
+        val display: Rect
+        val area: Bounds
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            val metrics = wm.currentWindowMetrics
+            display = metrics.bounds
+            val insets = metrics.windowInsets.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            area = Bounds(
+                display.left + insets.left, display.top + insets.top,
+                display.right - insets.right, display.bottom - insets.bottom,
+            )
+        } else {
+            val dm = android.util.DisplayMetrics()
+            @Suppress("DEPRECATION")
+            wm.defaultDisplay.getRealMetrics(dm)
+            display = Rect(0, 0, dm.widthPixels, dm.heightPixels)
+            area = Bounds(0, 0, dm.widthPixels, dm.heightPixels)
+        }
         val ime = handoffWindows.keyboard
         val density = service.resources.displayMetrics.density
         val minHeight = (HANDOFF_BAR_COLLAPSED_DP * density).roundToInt()
