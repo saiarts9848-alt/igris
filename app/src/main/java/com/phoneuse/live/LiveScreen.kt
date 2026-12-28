@@ -313,7 +313,7 @@ internal class LiveScreen(
         internal val BLOCKED_PACKAGE_SUBSTRINGS = listOf(
             "upi", "gpay", "paisa", "phonepe", "paytm", "bhim", "cred", "razorpay",
             "bank", "sbi", "hdfc", "icici", "axis", "kotak", "paypal", "stripe", "venmo",
-            "1password", "bitwarden", "keepass", "lastpass", "dashlane", "authy", "authenticator",
+            "1password", "onepassword", "agilebits", "bitwarden", "keepass", "lastpass", "dashlane", "authy", "authenticator",
         )
 
         internal fun isBlockedPackage(pkg: String?): Boolean {
