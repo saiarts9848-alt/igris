@@ -181,7 +181,7 @@ fun RoutineBuilderScreen(
                 if (backend == null) {
                     null to tr("Connect a model in Settings first, then try again.", "먼저 설정에서 모델을 연결한 뒤 다시 시도해 주세요.")
                 } else {
-                    val model = backend.client(ModelOptions(backend.selection.main, fast = false, effort = "low"), AppGraph.http)
+                    val model = backend.client(ModelOptions(backend.selection.main, fast = false, effort = com.phoneuse.app.SettingsStore.reasoningEffort(backend.mode)), AppGraph.http)
                     try {
                         when (val r = withTimeout(DRAFT_TIMEOUT_MS) { withContext(Dispatchers.IO) { RoutineAuthor.draft(model, requests, base, ZonedDateTime.now()) } }) {
                             is AuthoredDraft.Ok -> r to null

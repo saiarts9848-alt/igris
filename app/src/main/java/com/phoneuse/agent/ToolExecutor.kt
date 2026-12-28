@@ -134,6 +134,11 @@ class ToolExecutor(
     /** How this run's model takes screenshots and names points on them. */
     private val vision: VisionProfile = VisionProfile.UNSCALED,
     internal val visionOnly: Boolean = false,
+    /** Per-run speculation toggle; false forces full settle and disables ScreenWatch without mutating global Speculation.enabled. */
+    private val speculation: Boolean = true,
+    /** Tree compression limits for this run (tightened on Gemini lean mode). */
+    private val maxTreeElements: Int = TreeCompressor.DEFAULT_MAX_ELEMENTS,
+    private val maxTreeLabel: Int = TreeCompressor.DEFAULT_MAX_LABEL,
     /** Builds the run's tool modules; tests may add one (see [ToolRegistry] for adding a module for real). */
     registry: (ToolDeps) -> List<ToolModule> = ToolRegistry::modules,
 ) {
@@ -254,12 +259,13 @@ class ToolExecutor(
     /** Apps checked this run (see [checkedScreen]): true for a confirmed block, false for a previous success. */
     private val protectedApps = HashMap<String, Boolean>()
 
-    private class ScreenRead(val tree: ScreenSnapshot, val session: Int?) {
-        val screen = TreeCompressor.compress(tree)
+    private inner class ScreenRead(val tree: ScreenSnapshot, val session: Int?) {
+        val screen = TreeCompressor.compress(tree, maxTreeElements, maxTreeLabel)
         var captureSucceeded = false
     }
 
     private var lastRead: ScreenRead? = null
+    private var consecutiveNoChange = 0
 
     /** What the last batch's steps named by label turned out to be, by step number; for [RouteRecorder]. */
     internal val namedControls = HashMap<Int, RouteRecorder.Control>()
@@ -268,7 +274,7 @@ class ToolExecutor(
     fun takeWatch(): ScreenWatch? = watch.also { watch = null }
 
     internal fun watchRegion(screen: CompressedScreen, areas: List<Bounds>, matches: (CompressedScreen) -> Boolean) {
-        if (Speculation.enabled && device.screenRevision() != 0L) {
+        if (Speculation.enabled && speculation && device.screenRevision() != 0L) {
             watch = ScreenWatch(screen.text.hashCode(), 1800L, revision = device.screenRevision(), areas = areas, matches = matches)
         }
     }
@@ -276,7 +282,7 @@ class ToolExecutor(
     // Never publish a speculative read as the authoritative observation for the next tool.
     internal suspend fun regionChanged(areas: List<Bounds>, matches: (CompressedScreen) -> Boolean): Boolean {
         val tree = device.preview(areas)
-        return tree.truncated || tree.activeIsSystem || !matches(TreeCompressor.compress(tree))
+        return tree.truncated || tree.activeIsSystem || !matches(TreeCompressor.compress(tree, maxTreeElements, maxTreeLabel))
     }
 
     fun playingOrInCall(): Boolean = device.playingOrInCall()
@@ -615,10 +621,9 @@ class ToolExecutor(
                             device.tap(fx, fy)
                         }
                     }
-                    var settled = settled(result, name, baseline)
-                    if (unchanged(settled, baseline)) {
-                        settled = settled.copy(output = NO_CHANGE_HEAD.replace("%s", result) + settled.output.removePrefix(result))
-                    }
+                    val fresh = refresh(name, baseline)
+                    val head = if (unchanged(fresh, baseline)) NO_CHANGE_HEAD.replace("%s", result) else result
+                    var settled = screenResult(head, fresh)
                     trail?.let { history ->
                         val observed = settled.screen?.takeIf { canDescribeScreen(settled) && planScreen(it, planSession()) }
                         when (name) {
@@ -734,9 +739,9 @@ class ToolExecutor(
         return b.centerX to b.centerY
     }
 
-    /** True when [result] shows exactly the screen [baseline] showed: not even a number moved. */
-    private fun unchanged(result: ToolResult, baseline: CompressedScreen?): Boolean {
-        val after = result.screen ?: return false
+    /** True when [after] shows exactly the screen [baseline] showed: not even a number moved. */
+    private fun unchanged(after: CompressedScreen?, baseline: CompressedScreen?): Boolean {
+        if (after == null) return false
         return baseline != null && ScreenJournal.exactPrint(after) == ScreenJournal.exactPrint(baseline)
     }
 
@@ -1672,7 +1677,7 @@ class ToolExecutor(
                 device.waitForIdle()
                 null
             }
-            else -> if (Speculation.enabled) {
+            else -> if (Speculation.enabled && speculation) {
                 val quick = device.settleQuick(baseline?.text, settleKind(afterTool, baseline))
                 remaining = quick.remainingMs
                 quick.how
@@ -1693,7 +1698,7 @@ class ToolExecutor(
      * The live screen's [ScreenJournal.fingerprint] (digits left out), read without waiting and without touching
      * the interruption count; for the speculative watch, which ignores a ticking clock or a progress number.
      */
-    suspend fun liveFingerprint(): Int = ScreenJournal.fingerprint(TreeCompressor.compress(device.snapshot()))
+    suspend fun liveFingerprint(): Int = ScreenJournal.fingerprint(TreeCompressor.compress(device.snapshot(), maxTreeElements, maxTreeLabel))
 
     private suspend fun awaitExpected(
         expected: (CompressedScreen) -> Boolean, baseline: CompressedScreen?, tool: String,
@@ -1796,18 +1801,39 @@ class ToolExecutor(
                 Capture.IMAGE
             }
             val (visible, image) = checkedScreen(screen, capture)
-            if (visionOnly) ToolResult(prefix + VisionInput.dimensions(visible), visible, image?.jpeg, null, fact = ActionFact.Read)
-            else shown(prefix, visible, image)
+            try {
+                if (visionOnly) ToolResult(prefix + VisionInput.dimensions(visible), visible, image?.jpeg, null, fact = ActionFact.Read)
+                else shown(prefix, visible, image)
+            } finally {
+                image?.recycle()
+            }
         } catch (e: WithheldScreen) {
             withheldResult(prefix, e.screen)
         }
     }
 
     internal fun shouldSkipScreenshot(head: String, screen: CompressedScreen): Boolean {
-        if (!treeFirst || visionOnly || screen.captureBlocked) return false
-        if (head.startsWith("STOPPED:") || head.contains("no visible change", ignoreCase = true)) return false
+        if (!treeFirst || visionOnly || screen.captureBlocked) {
+            consecutiveNoChange = 0
+            return false
+        }
+        if (head.startsWith("STOPPED:")) {
+            consecutiveNoChange = 0
+            return false
+        }
+        if (head.contains("no visible change", ignoreCase = true)) {
+            consecutiveNoChange++
+            if (consecutiveNoChange >= 2) return false
+        } else {
+            consecutiveNoChange = 0
+        }
         val labeled = screen.labels.values.count { it.isNotBlank() }
-        return screen.elements.size >= TREE_FIRST_MIN_ELEMENTS && labeled >= TREE_FIRST_MIN_LABELED
+        val rich = screen.elements.size >= TREE_FIRST_MIN_ELEMENTS && labeled >= TREE_FIRST_MIN_LABELED
+        if (!rich) {
+            consecutiveNoChange = 0
+            return false
+        }
+        return true
     }
 
     /** [screen] as the model gets it: its text in the space of exactly [image], which later coordinates are read in. */
@@ -1816,7 +1842,7 @@ class ToolExecutor(
         val shown = screen.shownIn(CoordinateSpace(vision.format, size, ImageSize(screen.displayWidth, screen.displayHeight)))
         val jpeg = image?.let { shot ->
             val boxes = SetOfMark.boxes(shown, shot.size)
-            device.annotateScreenshot(shot.jpeg, shot.size, boxes)
+            shot.renderWithBoxes(boxes, device::annotateScreenshot)
         }
         return ToolResult(prefix + shown.shownText, shown, jpeg, null, fact = ActionFact.Read)
     }
@@ -1840,6 +1866,7 @@ class ToolExecutor(
         }
         // The phone turned between the read and the capture: the picture and the list do not belong together.
         if (image != null && (image.size.width > image.size.height) != (screen.displayWidth > screen.displayHeight)) {
+            image.recycle()
             if (turned) throw WithheldScreen(screen)
             return checkedScreen(readNow(), capture, retryFor, turned = true)
         }

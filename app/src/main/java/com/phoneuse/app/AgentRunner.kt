@@ -407,11 +407,13 @@ class AgentRunner(
             val message = withContext(Dispatchers.IO) {
                 HistoryBuilder.userItem(text, attachments, withContent = true, loadImage = budget.load(attachmentStore::loadImage))
             }
+            val backend = resolveBackend()
+            val loopConfig = loopConfigFor(backend?.mode)
             // A routine run starts only from its saved prompt; earlier runs stay in the chat for display.
             val loadedHistory = if (conversationId == null || !source.usesHistory()) {
                 HistoryWindow()
             } else {
-                chats.historyWindow(firstId, budget.load(attachmentStore::loadImage))
+                chats.historyWindow(firstId, maxChars = loopConfig.historyMaxChars, loadImage = budget.load(attachmentStore::loadImage))
             }
             // A conversation deleted meanwhile (retention, another screen): the run moves to a new one.
             val id = storeUserMessage(firstId, text, attachments, source.messageIsThirdParty(routine, suggested, attachments))
@@ -425,7 +427,6 @@ class AgentRunner(
                 return
             }
 
-            val backend = resolveBackend()
             if (backend == null) {
                 finishing = true
                 st.reply = msg.notSignedIn
@@ -471,7 +472,7 @@ class AgentRunner(
                 // Routines run on the chosen model too: a scheduled run has nobody to rescue it from a weaker one.
                 backend.selection.main,
                 settings.fastMode.first(),
-                SettingsStore.REASONING_EFFORT,
+                SettingsStore.reasoningEffort(backend.mode),
                 webSearch = webSearch,
                 promptCacheKey = "phoneuse-conversation-$id",
                 verbosity = personalization.length.verbosity,
@@ -502,6 +503,7 @@ class AgentRunner(
                                     options.copy(
                                         model = fb.selection.main,
                                         fast = options.fast && ModelProviders.supportsFast(fb.mode),
+                                        effort = SettingsStore.reasoningEffort(fb.mode),
                                         webSearch = webSearch && ModelProviders.supportsWebSearch(fb.mode),
                                         useSocket = false,
                                     ),
@@ -517,7 +519,7 @@ class AgentRunner(
             val helperModel = if (light != null && options.model != light) {
                 backend.client(
                     options.copy(
-                        model = light, effort = "low", webSearch = false,
+                        model = light, effort = SettingsStore.reasoningEffort(backend.mode), webSearch = false,
                         promptCacheKey = options.promptCacheKey?.let { "$it-helper" }, verbosity = null,
                     ),
                     http,
@@ -576,6 +578,9 @@ class AgentRunner(
                     fixedSend = routine?.fixedSend,
                     appContext = context,
                     vision = vision,
+                    speculation = loopConfig.speculation,
+                    maxTreeElements = loopConfig.maxTreeElements,
+                    maxTreeLabel = loopConfig.maxTreeLabel,
                 ).also {
                     // A suggestion's prompt came from screen text, so the run is third-party from its first step;
                     // so is a run with MCP tools, whose descriptions the server wrote (and may change any time).
@@ -586,6 +591,8 @@ class AgentRunner(
                 instructions = instructions,
                 onTimings = { Log.i(TAG, "timing ${it.format()}") },
                 helperModel = helperModel,
+                inputBudgetChars = loopConfig.inputBudgetChars,
+                describePreviousStep = loopConfig.describePreviousStep,
                 appTips = if (policy.appTips) {
                     { pkg -> AppTips.note(pkg, tips.top(pkg, text, TIPS_PER_APP)) }
                 } else {
@@ -593,10 +600,11 @@ class AgentRunner(
                 },
                 routes = routes.takeIf { policy.appTips },
                 enablePlans = plansOn,
-                lookupModel = if (plansOn && options.effort != "high" && !historyTainted && history.isEmpty() &&
+                lookupModel = if (plansOn && loopConfig.allowLookupPlanner && options.effort != "high" && !historyTainted && history.isEmpty() &&
                     attachments.isEmpty() && !hasMcpTools(connectorTools)) backend.client(
-                    options.copy(effort = "low", useSocket = true, webSearch = false, verbosity = null), http,
+                    options.copy(effort = SettingsStore.reasoningEffort(backend.mode), useSocket = true, webSearch = false, verbosity = null), http,
                 ).also { (it as? com.phoneuse.model.OpenAiResponsesClient)?.standby = socketStandby } else null,
+                enableSpeculation = loopConfig.speculation,
             )
             steering = updates
             loop.run(history, message.text, observeFirst = source == Source.ASSIST, images = message.images, attached = attachments.isNotEmpty(), note = memoryNote).collect { event ->
@@ -1007,7 +1015,40 @@ class AgentRunner(
         }
     }
 
-    private companion object {
+    internal companion object {
+        internal data class LoopBudgetConfig(
+            val historyMaxChars: Int,
+            val inputBudgetChars: Int,
+            val describePreviousStep: Boolean,
+            val speculation: Boolean,
+            val allowLookupPlanner: Boolean,
+            val maxTreeElements: Int = com.phoneuse.screen.TreeCompressor.DEFAULT_MAX_ELEMENTS,
+            val maxTreeLabel: Int = com.phoneuse.screen.TreeCompressor.DEFAULT_MAX_LABEL,
+        )
+
+        internal fun loopConfigFor(mode: AuthMode?): LoopBudgetConfig =
+            if (mode == AuthMode.GEMINI) {
+                LoopBudgetConfig(
+                    historyMaxChars = HistoryBuilder.GEMINI_MAX_CHARS,
+                    inputBudgetChars = AgentLoop.GEMINI_INPUT_BUDGET_CHARS,
+                    describePreviousStep = false,
+                    speculation = false,
+                    allowLookupPlanner = false,
+                    maxTreeElements = com.phoneuse.screen.TreeCompressor.GEMINI_MAX_ELEMENTS,
+                    maxTreeLabel = com.phoneuse.screen.TreeCompressor.GEMINI_MAX_LABEL,
+                )
+            } else {
+                LoopBudgetConfig(
+                    historyMaxChars = HistoryBuilder.DEFAULT_MAX_CHARS,
+                    inputBudgetChars = AgentLoop.INPUT_BUDGET_CHARS,
+                    describePreviousStep = true,
+                    speculation = true,
+                    allowLookupPlanner = true,
+                    maxTreeElements = com.phoneuse.screen.TreeCompressor.DEFAULT_MAX_ELEMENTS,
+                    maxTreeLabel = com.phoneuse.screen.TreeCompressor.DEFAULT_MAX_LABEL,
+                )
+            }
+
         const val TAG = "PhoneUse"
         const val PROGRESS_FIRST_MS = 2_500L
         const val PROGRESS_EVERY_MS = 1_000L

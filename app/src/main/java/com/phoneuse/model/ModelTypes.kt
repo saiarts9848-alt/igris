@@ -96,6 +96,7 @@ class ModelException(
     /** True on HTTP 429 or a quota-exhausted error response. */
     val isRateLimitOrQuota: Boolean
         get() = status == 429 || code in QUOTA_CODES ||
+            (code != null && QUOTA_MARKERS.any { code.equals(it, ignoreCase = true) }) ||
             message.orEmpty().let { m ->
                 QUOTA_CODES.any { m.contains(it) } ||
                     QUOTA_MARKERS.any { m.contains(it, ignoreCase = true) }
@@ -110,7 +111,7 @@ class ModelException(
 }
 
 /**
- * [effort] is "low", "medium" or "high". [fast] adds the priority service tier. [webSearch] adds the
+ * [effort] is "none", "low", "medium" or "high". [fast] adds the priority service tier. [webSearch] adds the
  * model-hosted web search tool. [promptCacheKey] (one per conversation) routes the steps of a conversation to the
  * same prompt cache. [verbosity] ("low", "medium", "high") is sent as text.verbosity when the backend takes it.
  */

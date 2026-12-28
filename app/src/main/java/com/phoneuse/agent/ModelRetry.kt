@@ -25,7 +25,8 @@ internal object ModelRetry {
     fun usageLimit(e: ModelException): Boolean {
         if (e.code in USAGE_CODES) return true
         val m = e.message.orEmpty()
-        return e.status == 429 && (USAGE_CODES.any { m.contains(it) } || m.contains("usage limit", ignoreCase = true))
+        if (USAGE_CODES.any { m.contains(it) }) return true
+        return QUOTA_EXHAUSTED_MARKERS.any { m.contains(it, ignoreCase = true) }
     }
 
     fun contextOverflow(e: ModelException): Boolean =
@@ -134,4 +135,5 @@ internal object ModelRetry {
     fun overflowNotice(text: String): Boolean = text.trim().let { it == OVERFLOW_EN || it == OVERFLOW_KO }
 
     private val USAGE_CODES = setOf("usage_limit_reached", "usage_not_included", "insufficient_quota")
+    private val QUOTA_EXHAUSTED_MARKERS = listOf("usage limit", "quota exceeded", "exceeded your current quota")
 }

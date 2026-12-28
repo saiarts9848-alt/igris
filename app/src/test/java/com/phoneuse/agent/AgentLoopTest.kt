@@ -500,6 +500,32 @@ class AgentLoopTest {
         assertTrue(third.last() is InputItem.UserImage)
     }
 
+    @Test fun staleUserImageOmittedWhenTreeFirstSkipsScreenshot() = runTest {
+        val sparse = ScreenSnapshot("com.test.app", 1080, 2400, listOf(button("Go", 200)))
+        val rich = ScreenSnapshot(
+            "com.test.app", 1080, 2400,
+            listOf(button("Home", 100), button("Search", 200), button("Library", 300), button("Profile", 400)),
+        )
+        val dev = FakeDeviceController(listOf(sparse, rich))
+        val ex = ToolExecutor(dev, FakeUserGate(), screenshots = true, treeFirst = true)
+        val model = FakeModelClient(listOf(tap(), finish()))
+        AgentLoop(model, ex, SteeringQueue()).run(emptyList(), "t", observeFirst = true).toList()
+        assertEquals(1, model.inputs[0].count { it is InputItem.UserImage })
+        assertEquals(0, model.inputs[1].count { it is InputItem.UserImage })
+        assertTrue(model.inputs[1].contains(InputItem.UserText(AgentLoop.OMITTED_SCREENSHOT)))
+    }
+
+    @Test fun nonScreenToolDoesNotEvictCurrentUserImage() = runTest {
+        val store = com.phoneuse.memory.InMemoryMemoryStore()
+        val ex = ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate(), memory = MemoryAccess(store, null))
+        val model = FakeModelClient(
+            listOf(turn(call("remember", """{"text":"note","kind":"fact","confidence":"sure"}""")), finish()),
+        )
+        AgentLoop(model, ex, SteeringQueue()).run(emptyList(), "save note", observeFirst = true).toList()
+        assertEquals(1, model.inputs[0].count { it is InputItem.UserImage })
+        assertEquals(1, model.inputs[1].count { it is InputItem.UserImage })
+    }
+
     @Test fun attachmentsMakeRememberSaveOnlyAGuess() = runTest {
         suspend fun saved(images: List<InputItem.UserImage>, attached: Boolean): com.phoneuse.memory.Confidence {
             val store = com.phoneuse.memory.InMemoryMemoryStore()
@@ -1401,4 +1427,64 @@ class AgentLoopTest {
         assertEquals(1, gate.confirms.size)
         assertTrue(r.dev.calls.none { it.startsWith("tap") })
     }
+
+    @Test fun perInstanceSpeculationOffUsesFullSettleAndDoesNotRestart() = runTest {
+        var hash = 1
+        val dev = FakeDeviceController(listOf(snap)).apply {
+            quickWindowMs = 1000
+            liveHash = { hash }
+        }
+        val model = FakeModelClient(listOf(tap(), finish()), delayMs = 200) { n ->
+            if (n == 2) hash = 99
+        }
+        val steering = SteeringQueue()
+        val loop = AgentLoop(
+            model,
+            ToolExecutor(dev, FakeUserGate(), speculation = false),
+            steering,
+            enableSpeculation = false,
+        )
+        loop.run(emptyList(), "t", observeFirst = true).toList()
+        assertTrue(dev.calls.none { it == "settleQuick()" })
+        assertEquals(2, model.calls)
+    }
+
+    @Test fun lookupPlannerDisabledWhenLookupModelIsNull() = runTest {
+        val model = FakeModelClient(listOf(finish()))
+        val steering = SteeringQueue()
+        val loop = AgentLoop(
+            model,
+            ToolExecutor(FakeDeviceController(listOf(snap)), FakeUserGate()),
+            steering,
+            enablePlans = true,
+            lookupModel = null,
+        )
+        loop.run(emptyList(), "open settings", observeFirst = false).toList()
+        assertEquals(1, model.calls)
+        assertFalse(LookupPlanner.NAME in model.toolNames.first())
+    }
+
+    @Test fun geminiLeanBudgetsOmitNoteOutcomeAndCompactEarlier() = runTest {
+        val big = "x".repeat(4_500)
+        val dev = FakeDeviceController(listOf(snap)).apply { apps = List(1) { AppInfo("p.$big", "L") } }
+        val script = ArrayList<Any>()
+        for (n in 1..14) script += ModelTurn(null, listOf(call("list_apps")), null)
+        script += finish()
+        val model = FakeModelClient(script)
+        val loop = AgentLoop(
+            model,
+            ToolExecutor(dev, FakeUserGate()),
+            SteeringQueue(),
+            maxSteps = 40,
+            inputBudgetChars = AgentLoop.GEMINI_INPUT_BUDGET_CHARS,
+            describePreviousStep = false,
+        )
+        val events = loop.run(emptyList(), "t", observeFirst = false).toList()
+        assertEquals(AgentEvent.Finished("완료"), events.last())
+        assertFalse(StepNoteModule.NAME in model.toolNames.first())
+        assertTrue(model.inputs.flatten().filterIsInstance<InputItem.UserText>().none { it.text.contains(StepNoteModule.NAME) })
+        val last = model.inputs.last()
+        assertTrue(last.filterIsInstance<InputItem.FunctionOutput>().first().output.endsWith(AgentLoop.TRIMMED))
+    }
 }
+

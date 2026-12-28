@@ -281,7 +281,13 @@ class ChatCompletionsClient(
                 acc.firstByteNs = System.nanoTime()
                 if (!response.isSuccessful) {
                     val text = try { response.body?.string().orEmpty() } catch (e: IOException) { "" }
-                    throw ModelException(response.code, errorMessage(text))
+                    val (message, code) = errorInfo(text)
+                    throw ModelException(
+                        response.code,
+                        message,
+                        retryAfterMs = OpenAiResponsesClient.retryAfterMs { response.header(it) },
+                        code = code,
+                    )
                 }
                 val source = response.body?.source() ?: throw ModelException(null, "stream ended early", failure = ModelFailure.STREAM_ENDED)
                 val parser = SseParser()
@@ -302,14 +308,21 @@ class ChatCompletionsClient(
         }
     }
 
-    private fun errorMessage(body: String): String {
+    private fun errorInfo(body: String): Pair<String, String?> {
         val parsed = runCatching { json.parseToJsonElement(body) }.getOrNull()
         // Google answers with a list of errors, xAI and OpenAI with one object.
         val root = (parsed as? JsonArray)?.firstOrNull() as? JsonObject ?: parsed as? JsonObject
         val error = root?.get("error")
         val message = (error as? JsonObject)?.string("message") ?: (error as? JsonPrimitive)?.contentOrNull
-        return (message ?: body).take(ERROR_BODY_LIMIT)
+        val code = (error as? JsonObject)?.let(::errorCode)
+        return (message ?: body).take(ERROR_BODY_LIMIT) to code
     }
+
+    private fun errorCode(error: JsonObject): String? =
+        error.string("code")?.takeIf { it.toIntOrNull() == null }
+            ?: error.string("status")
+            ?: error.string("type")
+            ?: error.string("code")
 
     /** One streamed response: text, calls accumulated by index, usage, timings. */
     private inner class Accumulator(
@@ -335,7 +348,9 @@ class ChatCompletionsClient(
                 return true
             }
             val obj = runCatching { json.parseToJsonElement(data).jsonObject }.getOrNull() ?: return false
-            (obj["error"] as? JsonObject)?.let { throw ModelException(null, it.string("message") ?: data.take(ERROR_BODY_LIMIT)) }
+            (obj["error"] as? JsonObject)?.let {
+                throw ModelException(null, it.string("message") ?: data.take(ERROR_BODY_LIMIT), code = errorCode(it))
+            }
             (obj["usage"] as? JsonObject)?.let { u ->
                 val inTok = u.int("prompt_tokens")
                 val outTok = u.int("completion_tokens")

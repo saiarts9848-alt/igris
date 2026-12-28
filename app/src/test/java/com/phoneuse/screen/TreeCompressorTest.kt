@@ -130,4 +130,16 @@ class TreeCompressorTest {
         assertTrue(carousel.text.contains("more-right"))
         assertFalse(TreeCompressor.compress(snap(list(more = false, horizontal = false))).listContinues)
     }
+
+    @Test fun geminiLeanCapsLimitElementsAndLabels() {
+        val nodes = (1..200).map { i -> node(text = "Item $i " + "x".repeat(80), clickable = true) }
+        val c = TreeCompressor.compress(
+            snap(*nodes.toTypedArray()),
+            maxElements = TreeCompressor.GEMINI_MAX_ELEMENTS,
+            maxLabel = TreeCompressor.GEMINI_MAX_LABEL,
+        )
+        assertEquals(TreeCompressor.GEMINI_MAX_ELEMENTS, c.elements.size)
+        assertTrue(c.labels.values.all { it.length <= TreeCompressor.GEMINI_MAX_LABEL })
+        assertTrue(c.text.contains("50 more elements omitted"))
+    }
 }

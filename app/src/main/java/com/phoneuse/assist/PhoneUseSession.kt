@@ -653,7 +653,7 @@ private suspend fun loadSuggestions(): AssistSuggestions {
             }
             // A light call: the light preset, effort low, never the priority tier, whatever the chat uses.
             val model = backend.client(
-                ModelOptions(backend.selection.quick, fast = false, effort = "low"),
+                ModelOptions(backend.selection.quick, fast = false, effort = com.phoneuse.app.SettingsStore.reasoningEffort(backend.mode)),
                 AppGraph.http,
             )
             model to screen

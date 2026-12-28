@@ -243,11 +243,30 @@ class AccessibilityDeviceController(
         val bitmap = (capture(copyPixels = true) as? ShotResult.Ok)?.bitmap ?: return null
         val size = limits.fit(bitmap.width, bitmap.height)
         val scaled = Bitmap.createScaledBitmap(bitmap, size.width, size.height, true)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 55, out)
-        if (scaled !== bitmap) scaled.recycle()
-        bitmap.recycle()
-        return Screenshot(out.toByteArray(), size)
+        if (scaled !== bitmap) bitmap.recycle()
+        val consumed = java.util.concurrent.atomic.AtomicBoolean(false)
+        return Screenshot(
+            size = size,
+            render = { boxes ->
+                if (!consumed.compareAndSet(false, true)) {
+                    ByteArray(0)
+                } else {
+                    try {
+                        if (boxes.isNotEmpty()) drawSetOfMark(scaled, size, boxes)
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, SOM_JPEG_QUALITY, out)
+                        out.toByteArray()
+                    } finally {
+                        scaled.recycle()
+                    }
+                }
+            },
+            discard = {
+                if (consumed.compareAndSet(false, true)) {
+                    scaled.recycle()
+                }
+            },
+        )
     }
 
     override fun annotateScreenshot(jpeg: ByteArray, size: ImageSize, boxes: List<MarkBox>): ByteArray {
@@ -968,7 +987,7 @@ class AccessibilityDeviceController(
 
         const val GESTURE_SLACK_MS = 2000L
         const val SCREENSHOT_TIMEOUT_MS = 3000L
-        const val SOM_JPEG_QUALITY = 60
+        const val SOM_JPEG_QUALITY = 50
         val SOM_PALETTE = intArrayOf(
             Color.rgb(211, 47, 47),   // Red
             Color.rgb(21, 101, 192),  // Blue

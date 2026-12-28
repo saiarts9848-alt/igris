@@ -148,7 +148,7 @@ fun RoutinesScreen(
                         )
                     }
                     // The plan's light model when it has one, at low effort: a few hundred tokens, once per tap.
-                    val model = backend.client(ModelOptions(backend.selection.quick, fast = false, effort = "low"), AppGraph.http)
+                    val model = backend.client(ModelOptions(backend.selection.quick, fast = false, effort = com.phoneuse.app.SettingsStore.reasoningEffort(backend.mode)), AppGraph.http)
                     try {
                         val list = withTimeout(SUGGEST_TIMEOUT_MS) {
                             withContext(Dispatchers.IO) { RoutineSuggester.suggest(model, signals, routines.map { it.title }, ZonedDateTime.now()) }

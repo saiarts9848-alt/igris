@@ -396,4 +396,58 @@ class ChatCompletionsClientTest {
         }
         assertEquals(listOf(StreamedLaunch("c2", "android.settings.WIFI_SETTINGS", panel = true)), launched)
     }
+
+    @Test fun parsesRetryAfterAndGeminiResourceExhaustedStatusOn429() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(429)
+                .setHeader("Retry-After", "7")
+                .setBody("""{"error":{"code":429,"message":"Rate limit","status":"RESOURCE_EXHAUSTED"}}"""),
+        )
+        val err = runCatching {
+            client("gemini-2.5-flash-lite").next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+        }.exceptionOrNull() as ModelException
+        assertEquals(429, err.status)
+        assertEquals(7_000L, err.retryAfterMs)
+        assertEquals("RESOURCE_EXHAUSTED", err.code)
+        assertEquals("Rate limit", err.message)
+    }
+
+    @Test fun parsesRetryAfterMsAndGoogleArrayWrappedQuotaError() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(429)
+                .setHeader("retry-after-ms", "1500")
+                .setBody("""[{"error":{"code":429,"message":"You exceeded your current quota","status":"RESOURCE_EXHAUSTED"}}]"""),
+        )
+        val err = runCatching {
+            client("gemini-2.5-flash-lite").next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+        }.exceptionOrNull() as ModelException
+        assertEquals(429, err.status)
+        assertEquals(1_500L, err.retryAfterMs)
+        assertEquals("RESOURCE_EXHAUSTED", err.code)
+        assertTrue(err.message.orEmpty().contains("exceeded your current quota"))
+    }
+
+    @Test fun parsesStringErrorCodeAndSseChunkErrorCode() = runBlocking {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(429)
+                .setBody("""{"error":{"code":"insufficient_quota","message":"quota"}}"""),
+        )
+        val first = runCatching {
+            client().next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+        }.exceptionOrNull() as ModelException
+        assertEquals("insufficient_quota", first.code)
+
+        server.enqueue(
+            sse("""{"error":{"code":429,"message":"stream quota","status":"RESOURCE_EXHAUSTED"}}"""),
+        )
+        val second = runCatching {
+            client().next("i", listOf(InputItem.UserText("go")), emptyList()) {}
+        }.exceptionOrNull() as ModelException
+        assertEquals("RESOURCE_EXHAUSTED", second.code)
+        assertEquals("stream quota", second.message)
+    }
 }
+

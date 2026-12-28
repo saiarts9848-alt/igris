@@ -2,6 +2,7 @@ package com.phoneuse.chat
 
 import com.phoneuse.model.InputItem
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HistoryBuilderTest {
@@ -135,4 +136,15 @@ class HistoryBuilderTest {
         val text = (HistoryBuilder.build(listOf(m)).single() as InputItem.AssistantText).text
         assertEquals("찾았어요\n(출처: example.com; news.site.kr)", text)
     }
+
+    @Test fun geminiMaxCharsTruncatesOlderMessagesEarlierThanDefault() {
+        val messages = (1..4).map { i -> msg(MessageRole.USER, "m$i:" + "a".repeat(2_500)) }
+        val defaultItems = HistoryBuilder.build(messages, maxChars = HistoryBuilder.DEFAULT_MAX_CHARS)
+        val geminiItems = HistoryBuilder.build(messages, maxChars = HistoryBuilder.GEMINI_MAX_CHARS)
+        assertEquals(4, defaultItems.size)
+        assertEquals(2, geminiItems.size)
+        assertTrue((geminiItems.first() as InputItem.UserText).text.startsWith("m3:"))
+        assertTrue((geminiItems.last() as InputItem.UserText).text.startsWith("m4:"))
+    }
 }
+

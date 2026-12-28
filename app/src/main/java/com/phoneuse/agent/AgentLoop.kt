@@ -169,6 +169,7 @@ class AgentLoop(
     enablePlans: Boolean = false,
     private val lookupModel: ModelClient? = null,
     private val prefetchLaunch: Boolean = true,
+    private val enableSpeculation: Boolean = true,
 ) {
     private val helper = helperModel?.let { Helper(it, executor) }
 
@@ -270,6 +271,7 @@ class AgentLoop(
                 shownScreen?.let { if (screenAt >= 0) input[screenAt] = elideScreen(input[screenAt], it) }
                 screenAt = input.size
                 shownScreen = screen
+                omitEarlierImages(input)
             }
             input += if (screen != null) transfers.observed(item, screen) else item
         }
@@ -383,7 +385,7 @@ class AgentLoop(
             while (true) {
                 val request = observations.requestInput(input)
                 val next = try {
-                    streamTurn(request, planner, step == 1 && lookup != null && !steered, watch.takeIf { restarts < Speculation.MAX_RESTARTS },
+                    streamTurn(request, planner, step == 1 && lookup != null && !steered, watch.takeIf { enableSpeculation && restarts < Speculation.MAX_RESTARTS },
                         if (plans == null || step != 1 || current != null || deviceUsed || attached) null else { directive ->
                             if (launchedAt == 0L && !steering.pending()) {
                                 if (!deviceUsed) {
@@ -875,10 +877,14 @@ class AgentLoop(
         }
     }
 
-    private fun addImage(input: MutableList<InputItem>, bytes: ByteArray) {
+    private fun omitEarlierImages(input: MutableList<InputItem>) {
         for (i in input.indices) {
             if (input[i] is InputItem.UserImage) input[i] = InputItem.UserText(OMITTED_SCREENSHOT)
         }
+    }
+
+    private fun addImage(input: MutableList<InputItem>, bytes: ByteArray) {
+        omitEarlierImages(input)
         input += InputItem.UserImage(Base64.getEncoder().encodeToString(bytes), "image/jpeg", executor.imageDetail)
     }
 
@@ -972,7 +978,7 @@ class AgentLoop(
         return at("x")?.let { x -> at("y")?.let { y -> x to y } }
     }
 
-    private companion object {
+    internal companion object {
         val POINT_TAPS = setOf("tap", "long_press")
 
         private val LINK_IN_LABEL = Regex("""(?i)(?:^[a-z][a-z\d+.-]*:\S*$|\b[a-z][a-z\d+.-]*://|\bandroid\.settings\.)""")
@@ -999,6 +1005,9 @@ class AgentLoop(
 
         /** Default [inputBudgetChars]. */
         const val INPUT_BUDGET_CHARS = 300_000
+
+        /** Lean [inputBudgetChars] for Gemini free-tier / rate-limited runs. */
+        const val GEMINI_INPUT_BUDGET_CHARS = 45_000
 
         /** A trim goes down to this share of the budget, so the next one is many steps away. */
         const val TRIM_TARGET = 0.6

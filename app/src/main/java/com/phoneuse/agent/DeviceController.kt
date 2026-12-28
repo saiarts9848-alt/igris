@@ -17,7 +17,27 @@ enum class GlobalAction { BACK, HOME, RECENTS, NOTIFICATIONS, QUICK_SETTINGS }
 enum class SettleKind { ACTION, APP, LINK }
 
 /** A JPEG and its own size in pixels: what the model's coordinates refer to (see CoordinateSpace). */
-class Screenshot(val jpeg: ByteArray, val size: ImageSize)
+class Screenshot(
+    private val rawJpeg: ByteArray? = null,
+    val size: ImageSize,
+    private val render: ((List<MarkBox>) -> ByteArray)? = null,
+    private val discard: (() -> Unit)? = null,
+) {
+    constructor(jpeg: ByteArray, size: ImageSize) : this(rawJpeg = jpeg, size = size)
+
+    val jpeg: ByteArray by lazy(LazyThreadSafetyMode.NONE) {
+        rawJpeg ?: render!!.invoke(emptyList())
+    }
+
+    internal fun renderWithBoxes(
+        boxes: List<MarkBox>,
+        fallbackAnnotate: (ByteArray, ImageSize, List<MarkBox>) -> ByteArray,
+    ): ByteArray = render?.invoke(boxes) ?: fallbackAnnotate(jpeg, size, boxes)
+
+    internal fun recycle() {
+        discard?.invoke()
+    }
+}
 
 data class AppInfo(val packageName: String, val label: String)
 

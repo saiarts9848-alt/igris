@@ -84,17 +84,21 @@ class ScreenLayout(
 
 object TreeCompressor {
     private const val MAX_LABEL = 80
+    const val DEFAULT_MAX_ELEMENTS = 300
+    const val DEFAULT_MAX_LABEL = MAX_LABEL
+    const val GEMINI_MAX_ELEMENTS = 150
+    const val GEMINI_MAX_LABEL = 50
     /** In the header when a list goes on below what is shown. */
     const val LIST_CONTINUES = "list continues below (more-below): scroll to see the rest"
 
-    private class Entry(val node: UiNode, val fullLabel: String) {
-        val label = truncate(fullLabel)
+    private class Entry(val node: UiNode, val fullLabel: String, maxLabel: Int) {
+        val label = truncate(fullLabel, maxLabel)
     }
 
-    fun compress(s: ScreenSnapshot, maxElements: Int = 300): CompressedScreen {
+    fun compress(s: ScreenSnapshot, maxElements: Int = DEFAULT_MAX_ELEMENTS, maxLabel: Int = DEFAULT_MAX_LABEL): CompressedScreen {
         val entries = ArrayList<Entry>()
         val absorbed: MutableSet<UiNode> = Collections.newSetFromMap(IdentityHashMap())
-        for (root in s.roots) collect(root, s, entries, absorbed)
+        for (root in s.roots) collect(root, s, entries, absorbed, maxLabel)
 
         val shown = entries.take(maxElements)
         val elements = LinkedHashMap<Int, UiNode>()
@@ -175,6 +179,7 @@ object TreeCompressor {
         s: ScreenSnapshot,
         out: MutableList<Entry>,
         absorbed: MutableSet<UiNode>,
+        maxLabel: Int,
     ) {
         if (visible(n, s) && n !in absorbed) {
             val own = ownText(n)
@@ -185,12 +190,12 @@ object TreeCompressor {
                     for (c in n.children) gather(c, s, parts, absorbed)
                     label = parts.joinToString(" ")
                 }
-                out.add(Entry(n, normalize(label)))
+                out.add(Entry(n, normalize(label), maxLabel))
             } else if (own != null) {
-                out.add(Entry(n, normalize(own)))
+                out.add(Entry(n, normalize(own), maxLabel))
             }
         }
-        for (c in n.children) collect(c, s, out, absorbed)
+        for (c in n.children) collect(c, s, out, absorbed, maxLabel)
     }
 
     /** Collects text of non-actionable descendants (not crossing actionable ones) and marks them absorbed. */
@@ -271,11 +276,12 @@ object TreeCompressor {
 
     private fun normalize(raw: String): String = raw.replace(Regex("\\s+"), " ").trim().replace('"', '\'')
 
-    /** Cuts to [MAX_LABEL] chars ending in "...", never splitting a surrogate pair. */
-    private fun truncate(t: String): String {
-        if (t.length <= MAX_LABEL) return t
-        var cut = MAX_LABEL - 3
-        if (t[cut - 1].isHighSurrogate()) cut--
+    /** Cuts to [maxLabel] chars ending in "...", never splitting a surrogate pair. */
+    private fun truncate(t: String, maxLabel: Int = MAX_LABEL): String {
+        if (t.length <= maxLabel) return t
+        if (maxLabel <= 3) return t.take(maxLabel.coerceAtLeast(0))
+        var cut = maxLabel - 3
+        if (cut > 0 && t[cut - 1].isHighSurrogate()) cut--
         return t.take(cut) + "..."
     }
 }

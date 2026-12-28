@@ -15,6 +15,8 @@ object HistoryBuilder {
     /** Only the last steps are kept: they show where the run ended. */
     private const val MAX_STEPS = 10
     private const val ELLIPSIS = "…"
+    const val DEFAULT_MAX_CHARS = 24_000
+    const val GEMINI_MAX_CHARS = 6_000
     const val RECENT_ATTACHMENTS = 2
     const val PHOTO_MARK = "[photo]"
 
@@ -23,20 +25,20 @@ object HistoryBuilder {
     /** [loadImage] reads a stored image for the model; null (e.g. the file is gone) sends [PHOTO_MARK] instead. */
     fun build(
         messages: List<ChatMessage>,
-        maxChars: Int = 24_000,
+        maxChars: Int = DEFAULT_MAX_CHARS,
         loadImage: (Attachment) -> InputItem.UserImage? = { null },
     ): List<InputItem> = fromNewest(messages.asReversed().asSequence(), maxChars, loadImage)
 
     /** Consume a descending database cursor only until the prompt is full. */
     internal fun fromNewest(
         messages: Sequence<ChatMessage>,
-        maxChars: Int = 24_000,
+        maxChars: Int = DEFAULT_MAX_CHARS,
         loadImage: (Attachment) -> InputItem.UserImage? = { null },
     ): List<InputItem> = window(messages, maxChars, loadImage).items
 
     internal fun window(
         messages: Sequence<ChatMessage>,
-        maxChars: Int = 24_000,
+        maxChars: Int = DEFAULT_MAX_CHARS,
         loadImage: (Attachment) -> InputItem.UserImage? = { null },
     ): HistoryWindow {
         var remaining = RECENT_ATTACHMENTS

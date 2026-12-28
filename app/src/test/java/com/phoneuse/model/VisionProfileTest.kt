@@ -43,4 +43,9 @@ class VisionProfileTest {
         for (id in listOf("gpt-5.4", "gpt-5.4-mini", "gpt-5.5", "gpt-5.6", "gpt-6-astra", "openai/gpt-5.5")) assertEquals(id, "original", VisionProfile.of(id).detail)
         for (id in listOf("gpt-5.2", "gpt-5.1", "gpt-4o", "o3", "claude-opus-4-8", "gemini-3-pro", "grok-4")) assertEquals(id, null, VisionProfile.of(id).detail)
     }
+
+    @Test fun geminiMaxEdgeIsTightenedTo640() {
+        assertEquals(640, VisionProfile.of("gemini-2.5-flash-lite").limits.maxEdge)
+        assertEquals(640, VisionProfile.of("gemini-2.5-flash").limits.maxEdge)
+    }
 }
