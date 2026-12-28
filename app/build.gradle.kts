@@ -34,6 +34,10 @@ android {
         ).forEach { (key, env) -> System.getenv(env)?.takeIf { it.isNotEmpty() }?.let { setProperty(key, it) } }
     }
     signingConfigs {
+        getByName("debug") {
+            enableV1Signing = true
+            enableV2Signing = true
+        }
         if (releaseKeys.isNotEmpty()) create("release") {
             storeFile = file(releaseKeys.getProperty("storeFile"))
             storePassword = releaseKeys.getProperty("storePassword")
@@ -45,6 +49,7 @@ android {
         debug {
             // Installs beside the released app.
             applicationIdSuffix = ".skydive"
+            signingConfig = signingConfigs.getByName("debug")
         }
         release {
             isMinifyEnabled = true
@@ -69,6 +74,7 @@ android {
     // Compressed dex keeps the download small enough to attach to an email (about 75MB uncompressed).
     packaging {
         dex { useLegacyPackaging = true }
+        jniLibs { useLegacyPackaging = true }
     }
     buildFeatures {
         compose = true

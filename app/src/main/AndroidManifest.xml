@@ -49,8 +49,6 @@
         tools:ignore="ScopedStorage" />
 
     <!-- A Skydive session keeps the microphone while another app is in front. -->
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <queries>
