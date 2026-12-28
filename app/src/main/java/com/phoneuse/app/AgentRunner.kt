@@ -861,7 +861,10 @@ class AgentRunner(
         val last = e.overlay.release(if (e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
         if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
             guarded("read aloud") {
-                if (settings.readAloud.first()) ReadAloud.speak(context, answer, settings.voiceLanguage.first().tag)
+                val spokenByService = com.phoneuse.voice.IgrisVoiceService.speakReply(answer)
+                if (!spokenByService && settings.readAloud.first()) {
+                    ReadAloud.speak(context, com.phoneuse.voice.IgrisVoiceService.shortConfirmation(answer), settings.voiceLanguage.first().tag)
+                }
             }
         }
         var returned = false

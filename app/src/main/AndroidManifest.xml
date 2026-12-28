@@ -101,6 +101,11 @@
             android:foregroundServiceType="microphone|shortService" />
 
         <service
+            android:name=".voice.IgrisVoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <service
             android:name=".auth.SignInService"
             android:exported="false"
             android:foregroundServiceType="shortService" />
