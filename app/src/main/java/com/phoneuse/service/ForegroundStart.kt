@@ -21,7 +21,11 @@ object ForegroundStart {
         // lets a refused start stop cleanly there.
         if (allowed || !shortServices) {
             try {
-                service.startForeground(id, notification, type)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    service.startForeground(id, notification, type)
+                } else {
+                    service.startForeground(id, notification)
+                }
                 return allowed
             } catch (e: Exception) {
                 Log.w(TAG, "foreground as $type refused: ${e.javaClass.simpleName}")

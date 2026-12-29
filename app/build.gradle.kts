@@ -15,7 +15,7 @@ android {
     defaultConfig {
         applicationId = "com.phoneuse"
         testInstrumentationRunner = "com.phoneuse.bench.OfflineNavigationBench"
-        minSdk = 29
+        minSdk = (findProperty("minSdk") as String?)?.toIntOrNull() ?: 30
         targetSdk = 36
         versionCode = 14
         versionName = "1.0.0-beta.1"

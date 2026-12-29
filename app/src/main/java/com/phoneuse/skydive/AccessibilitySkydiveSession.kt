@@ -266,7 +266,13 @@ internal class AccessibilitySkydiveSession(
     }
 
     /** The whole display, or one window without anything above it (Android 14+). */
-    private suspend fun screenshot(window: Int? = null): Shot = suspendCancellableCoroutine { cont ->
+    private suspend fun screenshot(window: Int? = null): Shot {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return Shot.Failed(-1)
+        return screenshotApi30(window)
+    }
+
+    @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+    private suspend fun screenshotApi30(window: Int?): Shot = suspendCancellableCoroutine { cont ->
         val callback =
             object : AccessibilityService.TakeScreenshotCallback {
                 override fun onSuccess(screenshot: AccessibilityService.ScreenshotResult) {
@@ -285,10 +291,8 @@ internal class AccessibilitySkydiveSession(
             }
         if (window != null && Build.VERSION.SDK_INT >= 34) {
             service.takeScreenshotOfWindow(window, CAPTURE_EXECUTOR, callback)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            service.takeScreenshot(Display.DEFAULT_DISPLAY, CAPTURE_EXECUTOR, callback)
         } else {
-            if (cont.isActive) cont.resume(Shot.Failed(-1))
+            service.takeScreenshot(Display.DEFAULT_DISPLAY, CAPTURE_EXECUTOR, callback)
         }
     }
 
