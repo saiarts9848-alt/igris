@@ -27,35 +27,52 @@ jobs:
       # Also checks that gradle-wrapper.jar is an official Gradle release.
       - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0.6.5.0.6.5.0
 
-      - name: Build debug APK
+      - name: Build debug APK (Android 11 / API 30)
         id: build_apk
-        run: ./gradlew assembleDebug --console=plain
+        run: ./gradlew -PminSdk=30 assembleDebug --console=plain
 
-      - name: Upload debug APK
+      - name: Save Android 11 APK
+        if: steps.build_apk.outcome == 'success'
+        run: cp app/build/outputs/apk/debug/app-debug.apk igris-debug.apk
+
+      - name: Build debug APK (Android 10 / API 29)
+        if: steps.build_apk.outcome == 'success'
+        run: |
+          ./gradlew -PminSdk=29 assembleDebug --console=plain
+          cp app/build/outputs/apk/debug/app-debug.apk igris-android10-api29-debug.apk
+
+      # lintRelease catches checks that only fail in a release build; it needs no signing key.
+      - name: Unit tests and lint
+        run: ./gradlew -PminSdk=30 testDebugUnitTest lintDebug lintRelease --console=plain
+
+      - name: Upload debug APK artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: igris-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            igris-debug.apk
+            igris-android10-api29-debug.apk
           if-no-files-found: ignore
 
       - name: Publish direct APK release
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.build_apk.outcome == 'success'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && success()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="latest-debug"
-          cp app/build/outputs/apk/debug/app-debug.apk igris-debug.apk
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" igris-debug.apk --clobber
-            gh release edit "$TAG" --title "Igris Debug APK (latest)" --notes "Latest debug APK built from commit ${{ github.sha }} — download igris-debug.apk directly (no zip to extract)."
-          else
-            gh release create "$TAG" igris-debug.apk --prerelease --title "Igris Debug APK (latest)" --notes "Latest debug APK built from commit ${{ github.sha }} — download igris-debug.apk directly (no zip to extract)."
+          LATEST_SHA="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          if [ -n "$LATEST_SHA" ] && [ "$LATEST_SHA" != "${{ github.sha }}" ]; then
+            echo "Skipping release update: ${{ github.sha }} is older than main ($LATEST_SHA)"
+            exit 0
           fi
-
-      # lintRelease catches checks that only fail in a release build; it needs no signing key.
-      - name: Unit tests and lint
-        run: ./gradlew testDebugUnitTest lintDebug lintRelease --console=plain
+          TAG="latest-debug"
+          NOTES="Latest verified debug APKs built from commit ${{ github.sha }} — download the .apk file directly (DO NOT extract it, tap it to install)."
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" igris-debug.apk igris-android10-api29-debug.apk --clobber
+            gh release edit "$TAG" --title "Igris Debug APK (latest)" --notes "$NOTES"
+          else
+            gh release create "$TAG" igris-debug.apk igris-android10-api29-debug.apk --prerelease --title "Igris Debug APK (latest)" --notes "$NOTES"
+          fi
 
       - name: Upload unit test report
         if: failure()
