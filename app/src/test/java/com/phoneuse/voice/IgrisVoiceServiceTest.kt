@@ -25,6 +25,10 @@ class IgrisVoiceServiceTest {
         assertNotNull(ok)
         assertEquals("turn on flashlight", ok!!.command)
 
+        val hi = IgrisVoiceService.parseWakeUtterance("Hi Igress, play music on spotify")
+        assertNotNull(hi)
+        assertEquals("play music on spotify", hi!!.command)
+
         assertNull(IgrisVoiceService.parseWakeUtterance("open youtube without wake word"))
         assertNull(IgrisVoiceService.parseWakeUtterance("   "))
     }

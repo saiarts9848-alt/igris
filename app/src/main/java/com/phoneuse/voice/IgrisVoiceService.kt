@@ -159,15 +159,18 @@ class IgrisVoiceService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Speaks a short confirmation using the single [TextToSpeech] instance created in [onCreate]. */
+    /** Speaks a short confirmation using the single [TextToSpeech] instance created in [onCreate], or [ReadAloud] fallback. */
     fun speak(rawText: String) {
         val concise = shortConfirmation(rawText)
         if (concise.isBlank()) return
         if (!ttsReady) {
             pendingSpeech = concise
+            ReadAloud.speak(applicationContext, concise)
             return
         }
-        speakInternal(concise)
+        if (!speakInternal(concise)) {
+            ReadAloud.speak(applicationContext, concise)
+        }
     }
 
     /** Speaks a full answer (e.g. definition, summary, search result) using the single [TextToSpeech] instance. */
@@ -218,13 +221,7 @@ class IgrisVoiceService : Service() {
             AudioFormat.CHANNEL_IN_MONO,
             AudioFormat.ENCODING_PCM_16BIT,
         )
-        val recorder = AudioRecord(
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT,
-            maxOf(FRAME_BYTES * 4, minBuf),
-        )
+        var recorder: AudioRecord? = null
         val buffer = ByteArray(FRAME_BYTES)
         val speechBuf = ByteArrayOutputStream()
         var vadHangover = 0
@@ -232,14 +229,50 @@ class IgrisVoiceService : Service() {
         var awaitingCommand = false
         var commandDeadlineMs = 0L
 
-        try {
-            recorder.startRecording()
-            if (recorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
-                Log.w(TAG, "AudioRecord did not enter RECORDING state")
-                return@withContext
+        fun releaseRecorder() {
+            recorder?.let { rec ->
+                runCatching { rec.stop() }
+                runCatching { rec.release() }
             }
+            recorder = null
+        }
+
+        fun ensureRecorder(): AudioRecord? {
+            recorder?.let { return it }
+            val rec = runCatching {
+                AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
+                    SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    maxOf(FRAME_BYTES * 4, minBuf),
+                )
+            }.getOrNull() ?: return null
+            runCatching { rec.startRecording() }
+            if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                runCatching { rec.release() }
+                return null
+            }
+            recorder = rec
+            return rec
+        }
+
+        try {
             while (isActive) {
-                val read = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
+                if (manualMicActive || ReadAloud.speaking.value) {
+                    releaseRecorder()
+                    speechBuf.reset()
+                    inSpeech = false
+                    vadHangover = 0
+                    delay(120)
+                    continue
+                }
+                val rec = ensureRecorder()
+                if (rec == null) {
+                    delay(500)
+                    continue
+                }
+                val read = rec.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
                 if (read <= 0) {
                     delay(20)
                     continue
@@ -261,11 +294,17 @@ class IgrisVoiceService : Service() {
                         val parsed = parseWakeUtterance(resultText)
                         if (parsed != null) {
                             if (parsed.command.isNotEmpty()) {
-                                handleCommand(parsed.command)
+                                com.phoneuse.overlay.FloatingVoiceButton.setListening(true)
+                                try {
+                                    handleCommand(parsed.command)
+                                } finally {
+                                    com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
+                                }
                             } else {
                                 speak("Yes?")
                                 awaitingCommand = true
                                 commandDeadlineMs = System.currentTimeMillis() + COMMAND_WINDOW_MS
+                                com.phoneuse.overlay.FloatingVoiceButton.setListening(true)
                             }
                             speechBuf.reset()
                             inSpeech = false
@@ -273,7 +312,11 @@ class IgrisVoiceService : Service() {
                             continue
                         } else if (awaitingCommand && System.currentTimeMillis() <= commandDeadlineMs) {
                             awaitingCommand = false
-                            handleCommand(resultText)
+                            try {
+                                handleCommand(resultText)
+                            } finally {
+                                com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
+                            }
                             speechBuf.reset()
                             inSpeech = false
                             vadHangover = 0
@@ -293,6 +336,7 @@ class IgrisVoiceService : Service() {
                         if (engine == null) {
                             handleAudioUtterance(pcm, awaitingCommand)
                             awaitingCommand = false
+                            com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
                         }
                     }
                 } else if (inSpeech || speechBuf.size() > 0) {
@@ -302,16 +346,22 @@ class IgrisVoiceService : Service() {
                     if (engine == null && pcm.size >= MIN_UTTERANCE_BYTES) {
                         val triggered = handleAudioUtterance(pcm, awaitingCommand)
                         awaitingCommand = triggered.awaitingNextCommand
-                        if (awaitingCommand) commandDeadlineMs = System.currentTimeMillis() + COMMAND_WINDOW_MS
+                        if (awaitingCommand) {
+                            commandDeadlineMs = System.currentTimeMillis() + COMMAND_WINDOW_MS
+                            com.phoneuse.overlay.FloatingVoiceButton.setListening(true)
+                        } else {
+                            com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
+                        }
                     }
                 }
                 if (awaitingCommand && System.currentTimeMillis() > commandDeadlineMs) {
                     awaitingCommand = false
+                    com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
                 }
             }
         } finally {
-            runCatching { recorder.stop() }
-            runCatching { recorder.release() }
+            com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
+            releaseRecorder()
             releaseWakeEngine()
         }
     }
@@ -319,18 +369,28 @@ class IgrisVoiceService : Service() {
     private data class UtteranceOutcome(val awaitingNextCommand: Boolean)
 
     private suspend fun handleAudioUtterance(pcm: ByteArray, awaitingCommand: Boolean): UtteranceOutcome {
-        val keys = runCatching { AppGraph.settings.geminiKeys() }.getOrDefault(emptyList())
-        if (keys.isEmpty()) return UtteranceOutcome(false)
-        val transcript = runCatching {
-            val wav = GeminiAudioTranscriber.buildWav(pcm, SAMPLE_RATE)
-            GeminiAudioTranscriber.transcribe(AppGraph.http, keys, wav, GeminiAudioTranscriber.DEFAULT_MODEL)
-        }.getOrNull()?.trim().orEmpty()
+        val wav = GeminiAudioTranscriber.buildWav(pcm, SAMPLE_RATE)
+        val groqKey = runCatching { AppGraph.settings.groqWhisperKeyIfActive() }.getOrNull()
+        val transcript = if (!groqKey.isNullOrBlank()) {
+            runCatching { GroqWhisperTranscriber.transcribe(AppGraph.http, groqKey, wav) }.getOrNull()
+        } else {
+            val keys = runCatching { AppGraph.settings.geminiKeys() }.getOrDefault(emptyList())
+            if (keys.isEmpty()) return UtteranceOutcome(false)
+            runCatching {
+                GeminiAudioTranscriber.transcribe(AppGraph.http, keys, wav, GeminiAudioTranscriber.DEFAULT_MODEL)
+            }.getOrNull()
+        }?.trim().orEmpty()
         if (transcript.isEmpty()) return UtteranceOutcome(awaitingCommand)
 
         val wake = parseWakeUtterance(transcript)
         if (wake != null) {
             return if (wake.command.isNotEmpty()) {
-                handleCommand(wake.command)
+                com.phoneuse.overlay.FloatingVoiceButton.setListening(true)
+                try {
+                    handleCommand(wake.command)
+                } finally {
+                    com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
+                }
                 UtteranceOutcome(false)
             } else {
                 speak("Yes?")
@@ -338,7 +398,11 @@ class IgrisVoiceService : Service() {
             }
         }
         if (awaitingCommand) {
-            handleCommand(transcript)
+            try {
+                handleCommand(transcript)
+            } finally {
+                com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
+            }
         }
         return UtteranceOutcome(false)
     }
@@ -347,6 +411,25 @@ class IgrisVoiceService : Service() {
         val clean = commandText.trim()
         if (clean.isEmpty()) return
         Log.i(TAG, "Handling command (len=${clean.length})")
+
+        // 0. If a task is currently running, allow voice stop or mid-task steering!
+        if (AppGraph.runner.running.value) {
+            if (STOP_COMMAND_REGEX.matches(clean.replace(Regex("[.!?]+$"), "").trim())) {
+                AppGraph.runner.stop()
+                speak(tr("Stopped.", "중단했어요."))
+                return
+            }
+            if (AppGraph.runner.steer(clean)) {
+                speak(tr("Got it.", "알겠어요."))
+                return
+            }
+            // Task is finishing right now: wait briefly for the slot to clear so between-task speech still runs.
+            var waited = 0L
+            while (AppGraph.runner.running.value && waited < 1_500L) {
+                delay(100)
+                waited += 100
+            }
+        }
 
         // 1. Always try LocalCommandRouter first (0 LLM tokens!).
         val controller = PhoneUseAccessibilityService.instance?.controller
@@ -360,7 +443,7 @@ class IgrisVoiceService : Service() {
             }
         }
 
-        // 2. Fallback to AgentRunner / Gemini (gemini-3.5-flash-lite).
+        // 2. Fallback to AgentRunner / Gemini.
         withContext(Dispatchers.Main.immediate) {
             AppGraph.runner.send(
                 conversationId = null,
@@ -531,14 +614,33 @@ class IgrisVoiceService : Service() {
             (WAKE_PHRASES + CORE_LOCAL_PHRASES).joinToString(prefix = "[", postfix = "]") { "\"$it\"" }
 
         private val WAKE_REGEX = Regex(
-            """^(?:hey|ok|okay)?\s*igris[\s,:.!?-]*(.*)$""",
+            """^(?:hey|ok|okay|hi)?\s*(?:igris|igress|egress|egris|igres)[\s,:.!?-]*(.*)$""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val STOP_COMMAND_REGEX = Regex(
+            """^(?:stop|cancel|abort|never\s*mind|멈춰|중단|그만|취소)$""",
             RegexOption.IGNORE_CASE,
         )
 
         @Volatile
         private var activeInstance: IgrisVoiceService? = null
 
+        @Volatile
+        private var manualMicActive: Boolean = false
+
         val isRunning: Boolean get() = activeInstance != null
+
+        fun setManualMicActive(active: Boolean) {
+            manualMicActive = active
+        }
+
+        /** Starts [IgrisVoiceService] idempotently if microphone permission is granted. */
+        fun ensureRunning(context: Context) {
+            if (isRunning) return
+            val micGranted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+            if (!micGranted) return
+            runCatching { start(context.applicationContext) }
+        }
 
         /** Reuses the single [TextToSpeech] instance when [IgrisVoiceService] is active; returns false otherwise. */
         fun speakReply(text: String): Boolean {

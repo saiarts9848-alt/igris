@@ -77,6 +77,7 @@ class AssistVoiceActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        com.phoneuse.voice.IgrisVoiceService.setManualMicActive(true)
         com.phoneuse.overlay.FloatingVoiceButton.setListening(true)
         partial = savedInstanceState?.getString(STATE_PARTIAL)
         externalUi = savedInstanceState?.getBoolean(STATE_EXTERNAL) == true
@@ -252,6 +253,8 @@ class AssistVoiceActivity : ComponentActivity() {
     override fun onDestroy() {
         if (!isChangingConfigurations) {
             com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
+            com.phoneuse.voice.IgrisVoiceService.setManualMicActive(false)
+            com.phoneuse.voice.IgrisVoiceService.ensureRunning(applicationContext)
             interrupt()
             activeVoiceCancel?.invoke()
         }

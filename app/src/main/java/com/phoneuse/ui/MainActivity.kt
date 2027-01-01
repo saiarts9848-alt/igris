@@ -121,6 +121,7 @@ import com.phoneuse.ui.theme.pu
 import com.phoneuse.ui.usage.UsageScreen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -198,6 +199,10 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         lastResumedAt = SystemClock.elapsedRealtime()
         resumeTick++
+        lifecycleScope.launch {
+            val enabled = runCatching { AppGraph.settings.floatingButton.first() }.getOrDefault(true)
+            if (enabled) com.phoneuse.voice.IgrisVoiceService.ensureRunning(this@MainActivity)
+        }
     }
 
     override fun onStop() {

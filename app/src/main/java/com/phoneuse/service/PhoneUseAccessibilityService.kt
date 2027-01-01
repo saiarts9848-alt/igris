@@ -76,6 +76,14 @@ class PhoneUseAccessibilityService : AccessibilityService() {
         val button = FloatingVoiceButton(this)
         floatingButton = button
         floatingJob = scope.launch {
+            launch {
+                runCatching {
+                    AppGraph.settings.floatingButton.collect { enabled ->
+                        if (enabled) com.phoneuse.voice.IgrisVoiceService.ensureRunning(this@PhoneUseAccessibilityService)
+                        else if (com.phoneuse.voice.IgrisVoiceService.isRunning) com.phoneuse.voice.IgrisVoiceService.stop(this@PhoneUseAccessibilityService)
+                    }
+                }
+            }
             runCatching {
                 combine(AppGraph.settings.floatingButton, AppGraph.runner.running) { enabled, running ->
                     enabled && !running
