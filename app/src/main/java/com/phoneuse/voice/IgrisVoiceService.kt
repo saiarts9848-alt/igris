@@ -170,10 +170,29 @@ class IgrisVoiceService : Service() {
         speakInternal(concise)
     }
 
-    private fun speakInternal(text: String) {
-        runCatching {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "$UTTERANCE_PREFIX-${System.nanoTime()}")
+    /** Speaks a full answer (e.g. definition, summary, search result) using the single [TextToSpeech] instance. */
+    fun speakAnswer(rawText: String): Boolean {
+        val plain = ReadAloud.plain(rawText).replace(Regex("\\s+"), " ").trim()
+        if (plain.isBlank()) return false
+        if (!ttsReady) {
+            pendingSpeech = plain
+            return false
         }
+        return speakInternal(plain)
+    }
+
+    private fun speakInternal(text: String): Boolean {
+        return runCatching {
+            val engine = tts ?: return false
+            val max = (TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(200)
+            val parts = text.chunked(max)
+            for (i in parts.indices) {
+                val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+                val rc = engine.speak(parts[i], mode, null, "$UTTERANCE_PREFIX-${System.nanoTime()}-$i")
+                if (rc != TextToSpeech.SUCCESS) return false
+            }
+            true
+        }.getOrDefault(false)
     }
 
     private fun stopListening() {
@@ -364,6 +383,9 @@ class IgrisVoiceService : Service() {
             is LocalCommandRouter.LocalAction.SearchInApp -> {
                 com.phoneuse.agent.FastAppSearch.searchInApp(controller, action.packageName, action.query)
             }
+            is LocalCommandRouter.LocalAction.PlayInApp -> {
+                controller.playMediaInApp(action.packageName, action.query, action.fallbackUri)
+            }
             else -> {
                 val executor = ToolExecutor(controller, DENY_GATE, appContext = this)
                 executor.tryLocalRoute(
@@ -521,8 +543,8 @@ class IgrisVoiceService : Service() {
         /** Reuses the single [TextToSpeech] instance when [IgrisVoiceService] is active; returns false otherwise. */
         fun speakReply(text: String): Boolean {
             val svc = activeInstance ?: return false
-            svc.speak(text)
-            return true
+            if (!svc.ttsReady) return false
+            return svc.speakAnswer(text)
         }
 
         fun start(context: Context) {

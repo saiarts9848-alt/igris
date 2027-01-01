@@ -868,7 +868,7 @@ class AgentRunner(
             guarded("read aloud") {
                 val spokenByService = com.phoneuse.voice.IgrisVoiceService.speakReply(answer)
                 if (!spokenByService && settings.readAloud.first()) {
-                    ReadAloud.speak(context, com.phoneuse.voice.IgrisVoiceService.shortConfirmation(answer), settings.voiceLanguage.first().tag)
+                    ReadAloud.speak(context, answer, settings.voiceLanguage.first().tag)
                 }
             }
         }

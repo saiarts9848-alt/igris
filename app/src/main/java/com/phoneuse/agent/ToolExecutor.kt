@@ -466,6 +466,9 @@ class ToolExecutor(
             is LocalCommandRouter.LocalAction.SearchInApp -> {
                 FastAppSearch.searchInApp(device, action.packageName, action.query)
             }
+            is LocalCommandRouter.LocalAction.PlayInApp -> {
+                device.playMediaInApp(action.packageName, action.query, action.fallbackUri)
+            }
             is LocalCommandRouter.LocalAction.Flashlight -> {
                 val args = JsonObject(mapOf("on" to JsonPrimitive(action.on))).toString()
                 !execute(InputItem.FunctionCall("local_flash", "flashlight", args), null).output.startsWith("ERROR")

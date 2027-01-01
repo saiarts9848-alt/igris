@@ -30,8 +30,13 @@ class FloatingVoiceButton(private val service: PhoneUseAccessibilityService) {
     private val wm = service.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val main = Handler(Looper.getMainLooper())
     private var view: View? = null
+    private var bgDrawable: GradientDrawable? = null
     private var params: WindowManager.LayoutParams? = null
     private var destroyed = false
+
+    init {
+        activeInstance = this
+    }
 
     fun setVisible(visible: Boolean) {
         if (Looper.myLooper() == Looper.getMainLooper()) applyVisible(visible)
@@ -40,6 +45,7 @@ class FloatingVoiceButton(private val service: PhoneUseAccessibilityService) {
 
     fun destroy() {
         destroyed = true
+        if (activeInstance === this) activeInstance = null
         if (Looper.myLooper() == Looper.getMainLooper()) remove()
         else main.post { remove() }
     }
@@ -47,6 +53,16 @@ class FloatingVoiceButton(private val service: PhoneUseAccessibilityService) {
     private fun applyVisible(visible: Boolean) {
         if (destroyed) return
         if (visible) show() else remove()
+    }
+
+    private fun updateRing(isListening: Boolean) {
+        val bg = bgDrawable ?: return
+        val density = service.resources.displayMetrics.density
+        if (isListening) {
+            bg.setStroke((2.5f * density).toInt().coerceAtLeast(2), Color.parseColor("#FF1E2D"))
+        } else {
+            bg.setStroke((1.5f * density).toInt().coerceAtLeast(1), Color.parseColor("#66C8CFD8"))
+        }
     }
 
     private fun show() {
@@ -72,16 +88,21 @@ class FloatingVoiceButton(private val service: PhoneUseAccessibilityService) {
 
         val bg = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
-            setColor(Color.parseColor("#E616181D"))
-            setStroke((1.5f * density).toInt(), Color.parseColor("#80FFFFFF"))
+            setColor(Color.parseColor("#0D0E12"))
         }
+        bgDrawable = bg
+        updateRing(listening)
 
         val button = ImageView(service).apply {
-            setImageResource(R.drawable.ic_floating_mic)
-            scaleType = ImageView.ScaleType.CENTER_INSIDE
-            val pad = (13 * density).toInt()
+            setImageResource(R.drawable.ic_igris_visor)
+            imageTintList = null
+            clearColorFilter()
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            val pad = (2 * density).toInt()
             setPadding(pad, pad, pad, pad)
             background = bg
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            clipToOutline = true
             elevation = 8 * density
             contentDescription = tr("Igris voice input", "Igris 음성 입력")
             setOnTouchListener(dragOrTapListener(lp, touchSlopPx))
@@ -92,6 +113,7 @@ class FloatingVoiceButton(private val service: PhoneUseAccessibilityService) {
             view = button
             params = lp
         } catch (e: RuntimeException) {
+            bgDrawable = null
             Log.w(TAG, "could not attach floating voice button: ${e.javaClass.simpleName}")
         }
     }
@@ -99,6 +121,7 @@ class FloatingVoiceButton(private val service: PhoneUseAccessibilityService) {
     private fun remove() {
         val current = view ?: return
         view = null
+        bgDrawable = null
         params = null
         runCatching { wm.removeViewImmediate(current) }
     }
@@ -155,10 +178,20 @@ class FloatingVoiceButton(private val service: PhoneUseAccessibilityService) {
         }
     }
 
-    private companion object {
-        const val TAG = "FloatingVoiceButton"
-        const val SIZE_DP = 52
-        const val MARGIN_DP = 12
-        const val TOUCH_SLOP_DP = 10
+    companion object {
+        private const val TAG = "FloatingVoiceButton"
+        private const val SIZE_DP = 52
+        private const val MARGIN_DP = 12
+        private const val TOUCH_SLOP_DP = 10
+
+        @Volatile private var activeInstance: FloatingVoiceButton? = null
+        @Volatile private var listening: Boolean = false
+
+        fun setListening(active: Boolean) {
+            listening = active
+            val inst = activeInstance ?: return
+            if (Looper.myLooper() == Looper.getMainLooper()) inst.updateRing(active)
+            else inst.main.post { inst.updateRing(active) }
+        }
     }
 }

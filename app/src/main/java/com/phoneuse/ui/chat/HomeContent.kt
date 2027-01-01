@@ -53,6 +53,16 @@ fun HomeContent(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
+            "Igris",
+            fontSize = 15.sp,
+            lineHeight = 20.sp,
+            letterSpacing = 1.2.sp,
+            fontWeight = FontWeight.Bold,
+            color = pu.accentText,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
             tr("What should I do for you?", "무엇을 해 드릴까요?"),
             Modifier.semantics { heading() },
             fontSize = 27.sp,

@@ -229,7 +229,7 @@ class AgentLoop(
         note: String? = null,
     ): Flow<AgentEvent> = flow {
         val failure = try {
-            activeTools = if (leanTools) filterLeanTools(tools, message) else tools
+            activeTools = if (leanTools) filterLeanTools(tools, message, observeFirst = observeFirst, attached = attached, freshChat = history.isEmpty()) else tools
             executor.steering = steering
             if (attached) executor.markThirdParty()
             // The user's own words, which a send's user_authorized is checked against once the run read other text.
@@ -1053,11 +1053,38 @@ class AgentLoop(
         private val PHOTO_KW = Regex("(?i)\\b(photo|picture|gallery|album|wallpaper|사진|갤러리|앨범|배경화면)\\b")
         private val MEMORY_KW = Regex("(?i)\\b(remember|forget|recall|past chat|기억|잊어|지난 대화)\\b")
 
+        private val DEVICE_OR_SCREEN_KW = Regex(
+            "(?i)\\b(screen|page|window|this|here|app|open|launch|start|close|tap|click|press|type|scroll|swipe|play|pause|next|previous|skip|volume|mute|flashlight|torch|wifi|bluetooth|brightness|settings|notification|notifications|battery|storage|read|check|show|send|reply|share|delete|remove|buy|pay|order|take|capture|screenshot|화면|페이지|창|이거|여기|앱|열어|실행|닫아|눌러|터치|스크롤|재생|일시정지|볼륨|손전등|와이파이|블루투스|설정|알림|배터리|저장공간|보여|보내|답장|삭제|스크린샷)\\b"
+        )
+        private val PURE_QA_KW = Regex(
+            "(?i)^(?:summarize|summary|summarise|define|definition|explain|what\\s+is|what\\s+are|who\\s+is|who\\s+are|why\\s+is|why\\s+are|how\\s+does|how\\s+do|how\\s+to|tell\\s+me|meaning\\s+of|translate|search\\s+(?:and\\s+say|for\\s+definition|definition)|요약|정의|설명|뜻|무엇|누구|왜|어떻게|번역)\\b"
+        )
+
         /**
          * Filters tools in-order (preserving ToolRegistry order for cache stability) to core UI/navigation tools
-         * plus only the optional domain groups matched by [message].
+         * plus only the optional domain groups matched by [message]. Pure-text summaries, definitions, and Q&A
+         * on a fresh chat without screen/device intent skip all tool schemas for minimal Gemini latency.
          */
-        internal fun filterLeanTools(all: List<com.phoneuse.model.ToolSpec>, message: String): List<com.phoneuse.model.ToolSpec> {
+        internal fun filterLeanTools(
+            all: List<com.phoneuse.model.ToolSpec>,
+            message: String,
+            observeFirst: Boolean = false,
+            attached: Boolean = false,
+            freshChat: Boolean = false,
+        ): List<com.phoneuse.model.ToolSpec> {
+            val hasDomainKw = FILE_KW.containsMatchIn(message) ||
+                ALARM_KW.containsMatchIn(message) ||
+                ROUTINE_KW.containsMatchIn(message) ||
+                PLACE_KW.containsMatchIn(message) ||
+                PEOPLE_KW.containsMatchIn(message) ||
+                CALENDAR_KW.containsMatchIn(message) ||
+                PHOTO_KW.containsMatchIn(message) ||
+                MEMORY_KW.containsMatchIn(message)
+            if (freshChat && !observeFirst && !attached && !hasDomainKw &&
+                PURE_QA_KW.containsMatchIn(message.trim()) && !DEVICE_OR_SCREEN_KW.containsMatchIn(message)
+            ) {
+                return emptyList()
+            }
             val allowed = HashSet(LEAN_CORE_TOOLS)
             if (FILE_KW.containsMatchIn(message)) allowed += setOf("list_dir", "search_files", "file_info", "mkdir", "move_file", "move_files", "copy_file", "rename_file", "trash_files")
             if (ALARM_KW.containsMatchIn(message)) allowed += setOf("set_alarm", "set_timer", "next_alarm")

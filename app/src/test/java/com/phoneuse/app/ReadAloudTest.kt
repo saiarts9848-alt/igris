@@ -13,4 +13,9 @@ class ReadAloudTest {
     fun parenthesesInALinkLeaveNothingBehind() {
         assertEquals("서울 끝", ReadAloud.plain("[서울](https://en.wikipedia.org/wiki/Seoul_(city)) 끝"))
     }
+
+    @Test
+    fun bareUrlsAreDropped() {
+        assertEquals("Definition here.", ReadAloud.plain("Definition here. https://en.wikipedia.org/wiki/Test"))
+    }
 }

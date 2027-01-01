@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="accessibility_service_description">OpenPhoneUse는 AI 비서로, 내가 요청한 작업을 하기 위해서만 화면을 읽고 앱에서 누르고 입력합니다. 작업하는 동안 그 화면의 내용은 내가 연결한 AI 제공자에게 전송됩니다. 언제든 중단할 수 있고, 결제 전에는 항상 묻고, 요청하지 않은 전송이나 삭제 전에도 먼저 묻습니다.</string>
+    <string name="accessibility_service_description">Igris는 AI 비서로, 내가 요청한 작업을 하기 위해서만 화면을 읽고 앱에서 누르고 입력합니다. 작업하는 동안 그 화면의 내용은 내가 연결한 AI 제공자에게 전송됩니다. 언제든 중단할 수 있고, 결제 전에는 항상 묻고, 요청하지 않은 전송이나 삭제 전에도 먼저 묻습니다.</string>
     <!-- 홈 화면 위젯 -->
 </resources>

@@ -19,6 +19,7 @@ object LocalCommandRouter {
         data class Alarm(val hour: Int, val minute: Int) : LocalAction
         data class Timer(val seconds: Int) : LocalAction
         data class SearchInApp(val packageName: String, val appLabel: String, val query: String) : LocalAction
+        data class PlayInApp(val packageName: String, val query: String?, val fallbackUri: String? = null) : LocalAction
     }
 
     data class LocalRoute(
@@ -34,15 +35,19 @@ object LocalCommandRouter {
     private const val MAPS_PKG = "com.google.android.apps.maps"
     private const val SPOTIFY_PKG = "com.spotify.music"
     private const val PLAY_STORE_PKG = "com.android.vending"
-    private val BROWSER_PKGS = setOf(
+    private const val WIKIPEDIA_PKG = "org.wikipedia"
+    private const val REDDIT_PKG = "com.reddit.frontpage"
+    private const val X_PKG = "com.twitter.android"
+    private val BROWSER_PKGS = listOf(
         "com.android.chrome",
-        "org.mozilla.firefox",
         "com.brave.browser",
+        "org.mozilla.firefox",
+        "com.duckduckgo.mobile.android",
         "com.microsoft.emmx",
         "com.opera.browser",
-        "com.duckduckgo.mobile.android",
         "com.sec.android.app.sbrowser",
     )
+    private val BROWSER_PKG_SET = BROWSER_PKGS.toSet()
 
     /** Common Korean/English aliases mapped to lowercase canonical app labels. */
     private val APP_ALIASES: Map<String, List<String>> = mapOf(
@@ -50,11 +55,17 @@ object LocalCommandRouter {
         "유투브" to listOf("youtube"),
         "yt" to listOf("youtube"),
         "유튜브 뮤직" to listOf("yt music", "youtube music"),
+        "yt music" to listOf("yt music", "youtube music"),
+        "youtube music" to listOf("yt music", "youtube music"),
         "설정" to listOf("settings"),
         "카메라" to listOf("camera"),
         "시계" to listOf("clock"),
         "갤러리" to listOf("gallery", "photos"),
         "크롬" to listOf("chrome"),
+        "브라우저" to listOf("chrome", "brave", "firefox", "duckduckgo", "samsung internet"),
+        "browser" to listOf("chrome", "brave", "firefox", "duckduckgo", "samsung internet"),
+        "구글" to listOf("chrome", "google", "brave", "firefox", "duckduckgo"),
+        "google" to listOf("chrome", "google", "brave", "firefox", "duckduckgo"),
         "지도" to listOf("maps", "google maps"),
         "구글 지도" to listOf("maps", "google maps"),
         "플레이스토어" to listOf("play store", "google play store"),
@@ -67,6 +78,10 @@ object LocalCommandRouter {
         "연락처" to listOf("contacts"),
         "메시지" to listOf("messages"),
         "문자" to listOf("messages"),
+        "위키피디아" to listOf("wikipedia"),
+        "wiki" to listOf("wikipedia"),
+        "x" to listOf("x", "twitter"),
+        "twitter" to listOf("x", "twitter"),
     )
 
     private val YT_SEARCH_EN = Regex(
@@ -79,6 +94,28 @@ object LocalCommandRouter {
     )
     private val YT_SEARCH_KO = Regex("""^(?:유튜브|유투브)(?:에서)?\s+(.+?)\s*(?:검색|찾아줘|검색해줘|틀어줘|재생해줘)$""")
 
+    private val SPOTIFY_PLAY_GENERIC_EN = Regex(
+        """^(?:(?:open|launch|start)\s+spotify\s+and\s+(?:play|resume|start)(?:\s+(?:some|my|the))?(?:\s+(?:music|songs?|tracks?|something))?|(?:play|resume|start)\s+(?:(?:some|my|the)\s+)?(?:music|songs?|tracks?|something)?\s*(?:on|in)\s+spotify|(?:play|resume)\s+spotify)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SPOTIFY_PLAY_QUERY_EN = Regex(
+        """^(?:open\s+spotify\s+and\s+play|play\s+(.+?)\s+(?:on|in)\s+spotify|play\s+(.+?)\s+spotify|spotify\s+play)\s*(.*)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val SPOTIFY_PLAY_KO = Regex(
+        """^스포티파이(?:에서|\s*열고)?\s*(?:(.+?)\s*)?(?:음악\s*)?(?:틀어줘|재생해줘|재생)$""",
+    )
+    private val GENERIC_MUSIC_WORDS = setOf("music", "song", "songs", "track", "tracks", "some music", "my music", "something", "음악", "노래")
+
+    private val GOOGLE_SEARCH_EN = Regex(
+        """^(?:google(?:\s+search)?(?:\s+for)?|search\s+(?:on\s+)?google(?:\s+for)?|web\s+search(?:\s+for)?)\s+(.+)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val GOOGLE_SEARCH_ON_EN = Regex(
+        """^search\s+(?:for\s+)?(.+?)\s+(?:on|in)\s+google$""",
+        RegexOption.IGNORE_CASE,
+    )
+
     private val APP_SEARCH_OPEN_EN = Regex(
         """^(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+app)?\s+and\s+(?:search(?:\s+for)?|find|look\s+up|play)\s+(.+)$""",
         RegexOption.IGNORE_CASE,
@@ -89,6 +126,10 @@ object LocalCommandRouter {
     )
     private val APP_SEARCH_FOR_EN = Regex(
         """^search\s+(?:on\s+|in\s+)?(.+?)\s+for\s+(.+)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val APP_SEARCH_PREFIX_EN = Regex(
+        """^(.+?)\s+(?:search(?:\s+for)?|find|look\s+up)\s+(.+)$""",
         RegexOption.IGNORE_CASE,
     )
     private val APP_SEARCH_KO = Regex(
@@ -271,7 +312,41 @@ object LocalCommandRouter {
             )
         }
 
-        // 5. YouTube search deep link (0 LLM calls)
+        // 5. Spotify direct play / play-from-search (0 LLM calls)
+        if (packageInstalled(SPOTIFY_PKG)) {
+            if (SPOTIFY_PLAY_GENERIC_EN.matches(text)) {
+                return LocalRoute(
+                    packageName = SPOTIFY_PKG,
+                    summary = tr("Playing music on Spotify.", "스포티파이에서 음악을 재생했어요."),
+                    stayInApp = true,
+                    action = LocalAction.PlayInApp(SPOTIFY_PKG, query = null),
+                )
+            }
+            val spotifyQuery = SPOTIFY_PLAY_QUERY_EN.matchEntire(text)?.let { m ->
+                m.groupValues[1].ifBlank { m.groupValues[2] }.ifBlank { m.groupValues[3] }.trim()
+            } ?: SPOTIFY_PLAY_KO.matchEntire(text)?.groupValues?.get(1)?.trim()
+            if (spotifyQuery != null && !MULTI_STEP_GUARD.containsMatchIn(spotifyQuery)) {
+                if (spotifyQuery.isEmpty() || spotifyQuery.lowercase() in GENERIC_MUSIC_WORDS) {
+                    return LocalRoute(
+                        packageName = SPOTIFY_PKG,
+                        summary = tr("Playing music on Spotify.", "스포티파이에서 음악을 재생했어요."),
+                        stayInApp = true,
+                        action = LocalAction.PlayInApp(SPOTIFY_PKG, query = null),
+                    )
+                }
+                val encoded = URLEncoder.encode(spotifyQuery, StandardCharsets.UTF_8.name())
+                val fallbackUri = "spotify:search:$encoded"
+                return LocalRoute(
+                    uri = fallbackUri,
+                    packageName = SPOTIFY_PKG,
+                    summary = tr("Playing \"$spotifyQuery\" on Spotify.", "스포티파이에서 \"$spotifyQuery\"를 재생했어요."),
+                    stayInApp = true,
+                    action = LocalAction.PlayInApp(SPOTIFY_PKG, query = spotifyQuery, fallbackUri = fallbackUri),
+                )
+            }
+        }
+
+        // 6. YouTube search deep link (0 LLM calls)
         val ytQuery = (YT_SEARCH_EN.matchEntire(text)
             ?: YT_SEARCH_DIRECT_EN.matchEntire(text)
             ?: YT_SEARCH_KO.matchEntire(text))
@@ -288,7 +363,25 @@ object LocalCommandRouter {
             )
         }
 
-        // 6. Fast search in ANY installed app (deep link when known, else zero-LLM UI search)
+        // 7. Explicit Google / web search in browser (0 LLM calls)
+        val googleQuery = (GOOGLE_SEARCH_EN.matchEntire(text) ?: GOOGLE_SEARCH_ON_EN.matchEntire(text))
+            ?.groupValues?.get(1)?.trim()
+        if (!googleQuery.isNullOrEmpty() && !MULTI_STEP_GUARD.containsMatchIn(googleQuery)) {
+            val browserPkg = BROWSER_PKGS.firstOrNull { packageInstalled(it) }
+            if (browserPkg != null) {
+                val encoded = URLEncoder.encode(googleQuery, StandardCharsets.UTF_8.name())
+                val uri = "https://www.google.com/search?q=$encoded"
+                return LocalRoute(
+                    uri = uri,
+                    packageName = browserPkg,
+                    summary = tr("Searched Google for \"$googleQuery\".", "구글에서 \"$googleQuery\"를 검색했어요."),
+                    stayInApp = true,
+                    action = LocalAction.OpenUri(uri, browserPkg),
+                )
+            }
+        }
+
+        // 8. Fast search in ANY installed app (deep link when known, else zero-LLM UI search)
         extractAppSearch(text)?.let { (appName, rawQuery) ->
             val query = rawQuery.trim()
             if (query.isEmpty() || MULTI_STEP_GUARD.containsMatchIn(appName) || MULTI_STEP_GUARD.containsMatchIn(query)) {
@@ -314,7 +407,7 @@ object LocalCommandRouter {
             )
         }
 
-        // 7. Simple app launch (strictly resolved from cached launcher labels, NOT raw package names)
+        // 9. Simple app launch (strictly resolved from cached launcher labels, NOT raw package names)
         val appCandidate = (OPEN_APP_EN.matchEntire(text) ?: OPEN_APP_KO.matchEntire(text))
             ?.groupValues?.get(1)?.trim()
         if (!appCandidate.isNullOrEmpty() && !appCandidate.contains(" and ", ignoreCase = true)) {
@@ -341,6 +434,9 @@ object LocalCommandRouter {
         APP_SEARCH_FOR_EN.matchEntire(text)?.let { m ->
             return m.groupValues[1].trim() to m.groupValues[2].trim()
         }
+        APP_SEARCH_PREFIX_EN.matchEntire(text)?.let { m ->
+            return m.groupValues[1].trim() to m.groupValues[2].trim()
+        }
         APP_SEARCH_KO.matchEntire(text)?.let { m ->
             return m.groupValues[1].trim() to m.groupValues[2].trim()
         }
@@ -355,7 +451,10 @@ object LocalCommandRouter {
             packageName == MAPS_PKG -> "geo:0,0?q=$encoded"
             packageName == SPOTIFY_PKG -> "spotify:search:$encoded"
             packageName == PLAY_STORE_PKG -> "market://search?q=$encoded"
-            packageName in BROWSER_PKGS -> "https://www.google.com/search?q=$encoded"
+            packageName == WIKIPEDIA_PKG -> "https://en.wikipedia.org/wiki/Special:Search?search=$encoded"
+            packageName == REDDIT_PKG -> "https://www.reddit.com/search/?q=$encoded"
+            packageName == X_PKG -> "https://x.com/search?q=$encoded"
+            packageName in BROWSER_PKG_SET -> "https://www.google.com/search?q=$encoded"
             else -> null
         }
     }

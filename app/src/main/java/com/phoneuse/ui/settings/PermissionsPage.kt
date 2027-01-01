@@ -107,7 +107,7 @@ internal fun PermissionsPage(
     }
 
     SettingsPage(tr("Permissions", "권한"), onBack, modifier) {
-        Note(tr("What OpenPhoneUse may do on this phone, and what it is signed in to. You can take any of it back here.", "OpenPhoneUse가 이 폰에서 할 수 있는 것과 로그인한 곳이에요. 여기서 언제든 해제할 수 있어요."), Modifier.padding(top = 4.dp))
+        Note(tr("What Igris may do on this phone, and what it is signed in to. You can take any of it back here.", "Igris가 이 폰에서 할 수 있는 것과 로그인한 곳이에요. 여기서 언제든 해제할 수 있어요."), Modifier.padding(top = 4.dp))
 
         val (core, features) = permissions.partition { !it.key.optional }
         Section(tr("Phone access", "폰 접근"))

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Upper helmet crown & center crest (inside 72x72dp safe zone) -->
+    <path
+        android:fillColor="#C8CFD8"
+        android:pathData="M54,22 L72,34 L67,45 L54,40 L41,45 L36,34 Z" />
+    <path
+        android:fillColor="#8A94A3"
+        android:pathData="M54,22 L72,34 L67,45 L54,40 Z" />
+
+    <!-- Left & right armored brow/cheek plates -->
+    <path
+        android:fillColor="#C8CFD8"
+        android:pathData="M34,36 L48,44 L43,56 L30,49 Z" />
+    <path
+        android:fillColor="#8A94A3"
+        android:pathData="M74,36 L60,44 L65,56 L78,49 Z" />
+
+    <!-- Lower jaw / mandible armor -->
+    <path
+        android:fillColor="#C8CFD8"
+        android:pathData="M36,57 L54,64 L72,57 L64,81 L54,86 L44,81 Z" />
+    <path
+        android:fillColor="#8A94A3"
+        android:pathData="M54,64 L72,57 L64,81 L54,86 Z" />
+
+    <!-- Sharp glowing crimson-red visor slit -->
+    <path
+        android:fillColor="#FF1E2D"
+        android:pathData="M33,46 L54,52 L75,46 L72,54 L54,58 L36,54 Z" />
+    <path
+        android:fillColor="#FF4D5A"
+        android:pathData="M37,48.2 L54,53.2 L71,48.2 L69,52.2 L54,55.5 L39,52.2 Z" />
+</vector>

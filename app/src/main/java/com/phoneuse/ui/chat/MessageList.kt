@@ -289,7 +289,7 @@ internal val BubbleInset = 20.dp
 private fun AgentLine(at: Long?) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         com.phoneuse.ui.theme.Buddy(24.dp)
-        Text("OpenPhoneUse", fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, color = pu.text)
+        Text("Igris", fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Bold, color = pu.text)
         if (at != null) Text(
             android.text.format.DateFormat.getTimeFormat(LocalContext.current).format(java.util.Date(at)),
             fontSize = 12.sp, lineHeight = 17.sp, color = pu.textSub,

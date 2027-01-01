@@ -848,6 +848,32 @@ class AccessibilityDeviceController(
         return start(s, intent)
     }
 
+    override suspend fun playMediaInApp(packageName: String, query: String?, fallbackUri: String?): Boolean {
+        val s = service()
+        if (packageName == s.packageName) return false
+        val cleanQuery = query?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleanQuery != null) {
+            val playIntent = Intent(android.provider.MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                setPackage(packageName)
+                putExtra(android.app.SearchManager.QUERY, cleanQuery)
+                putExtra(android.provider.MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (start(s, playIntent)) return true
+            if (fallbackUri != null && openUri(fallbackUri, packageName)) return true
+            return launchApp(packageName, fresh = false)
+        }
+        val launched = launchApp(packageName, fresh = false)
+        if (launched) {
+            s.getSystemService(AudioManager::class.java)?.let { audio ->
+                val now = SystemClock.uptimeMillis()
+                audio.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+                audio.dispatchMediaKeyEvent(android.view.KeyEvent(now, now, android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_MEDIA_PLAY, 0))
+            }
+        }
+        return launched
+    }
+
     private fun start(s: PhoneUseAccessibilityService, intent: Intent): Boolean =
         try {
             s.startActivity(intent)

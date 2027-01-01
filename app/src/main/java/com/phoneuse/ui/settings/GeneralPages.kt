@@ -137,7 +137,7 @@ internal fun NotificationsPage(settings: SettingsStore, resumeTick: Int, onBack:
     }
     if (quietDialog) ChoiceDialog(
         tr("Quiet hours", "방해하지 않는 시간"), QUIET_OPTIONS.map { it to quietLabel(it) }, if (quiet.on) quiet else QUIET_OPTIONS.first(), { quietDialog = false },
-        note = tr("During this time, OpenPhoneUse notifications arrive without sound or vibration.", "이 시간에는 OpenPhoneUse 알림이 소리와 진동 없이 와요."),
+        note = tr("During this time, Igris notifications arrive without sound or vibration.", "이 시간에는 Igris 알림이 소리와 진동 없이 와요."),
     ) { v -> scope.launch { settings.setQuietHours(v) } }
 }
 
@@ -322,7 +322,7 @@ internal fun AdvancedPage(settings: SettingsStore, onBack: () -> Unit, modifier:
 @Composable
 internal fun AboutPage(onOpenLicenses: () -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     SettingsPage(tr("About", "앱 정보"), onBack, modifier) {
-        Text("OpenPhoneUse", Modifier.fillMaxWidth().padding(top = 16.dp), fontSize = 20.sp, color = pu.text, textAlign = TextAlign.Center)
+        Text("Igris", Modifier.fillMaxWidth().padding(top = 16.dp), fontSize = 20.sp, color = pu.text, textAlign = TextAlign.Center)
         Text(tr("An open-source AI that uses your phone for you", "폰을 대신 써 주는 오픈소스 AI"), Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp), fontSize = 13.sp, color = pu.textSub, textAlign = TextAlign.Center)
         Group {
             SettingRow(PuIcons.Info, tr("Version", "버전"), anchor = "about.version") { ValueText(BuildConfig.VERSION_NAME, mono = true, chevron = false) }

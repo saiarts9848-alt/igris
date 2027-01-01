@@ -77,6 +77,7 @@ class AssistVoiceActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        com.phoneuse.overlay.FloatingVoiceButton.setListening(true)
         partial = savedInstanceState?.getString(STATE_PARTIAL)
         externalUi = savedInstanceState?.getBoolean(STATE_EXTERNAL) == true
         val id = bridgeId
@@ -250,6 +251,7 @@ class AssistVoiceActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (!isChangingConfigurations) {
+            com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
             interrupt()
             activeVoiceCancel?.invoke()
         }

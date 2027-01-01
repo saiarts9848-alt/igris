@@ -117,6 +117,8 @@ interface DeviceController {
     suspend fun openPanel(action: String, pkg: String): Boolean = false
     suspend fun openUri(uri: String): Boolean
     suspend fun openUri(uri: String, packageName: String?): Boolean = openUri(uri)
+    suspend fun playMediaInApp(packageName: String, query: String?, fallbackUri: String? = null): Boolean =
+        if (fallbackUri != null) openUri(fallbackUri, packageName) else launchApp(packageName, fresh = false)
     suspend fun installedApps(): List<AppInfo>
     suspend fun waitForIdle(timeoutMs: Long = 3000)
 

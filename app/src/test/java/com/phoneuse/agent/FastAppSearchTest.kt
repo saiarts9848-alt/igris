@@ -218,6 +218,58 @@ class FastAppSearchTest {
         assertFalse(fakeDevice.launched)
     }
 
+    @Test
+    fun routesSpotifyPlayMusicAndSpecificSongs() {
+        val generic = LocalCommandRouter.tryRoute("play music in spotify", apps)
+        assertNotNull(generic)
+        val gAction = generic!!.action as LocalCommandRouter.LocalAction.PlayInApp
+        assertEquals("com.spotify.music", gAction.packageName)
+        assertNull(gAction.query)
+
+        val specific = LocalCommandRouter.tryRoute("play blinding lights on spotify", apps)
+        assertNotNull(specific)
+        val sAction = specific!!.action as LocalCommandRouter.LocalAction.PlayInApp
+        assertEquals("com.spotify.music", sAction.packageName)
+        assertEquals("blinding lights", sAction.query)
+        assertEquals("spotify:search:blinding+lights", sAction.fallbackUri)
+
+        val prefix = LocalCommandRouter.tryRoute("spotify play starboy", apps)
+        assertNotNull(prefix)
+        val pAction = prefix!!.action as LocalCommandRouter.LocalAction.PlayInApp
+        assertEquals("com.spotify.music", pAction.packageName)
+        assertEquals("starboy", pAction.query)
+
+        val plainPlay = LocalCommandRouter.tryRoute("play music", apps)
+        assertNotNull(plainPlay)
+        assertTrue(plainPlay!!.action is LocalCommandRouter.LocalAction.Media)
+    }
+
+    @Test
+    fun routesGoogleAndPrefixAppSearches() {
+        val google = LocalCommandRouter.tryRoute("google weather tomorrow", apps)
+        assertNotNull(google)
+        assertEquals("com.android.chrome", google!!.packageName)
+        assertTrue(google.uri!!.startsWith("https://www.google.com/search?q="))
+
+        val ytPrefix = LocalCommandRouter.tryRoute("youtube search lofi beats", apps)
+        assertNotNull(ytPrefix)
+        assertEquals("com.google.android.youtube", ytPrefix!!.packageName)
+        assertTrue(ytPrefix.uri!!.contains("lofi+beats"))
+    }
+
+    @Test
+    fun filterLeanToolsDropsSchemasForPureQaAndKeepsForScreenSummary() {
+        val dummyTools = listOf(
+            com.phoneuse.model.ToolSpec("tap", "tap", kotlinx.serialization.json.JsonObject(emptyMap())),
+            com.phoneuse.model.ToolSpec("get_screen", "get_screen", kotlinx.serialization.json.JsonObject(emptyMap())),
+            com.phoneuse.model.ToolSpec("finish", "finish", kotlinx.serialization.json.JsonObject(emptyMap())),
+        )
+        assertTrue(AgentLoop.filterLeanTools(dummyTools, "define photosynthesis", freshChat = true).isEmpty())
+        assertTrue(AgentLoop.filterLeanTools(dummyTools, "summarize quantum computing", freshChat = true).isEmpty())
+        assertFalse(AgentLoop.filterLeanTools(dummyTools, "summarize this screen", freshChat = true).isEmpty())
+        assertFalse(AgentLoop.filterLeanTools(dummyTools, "summarize", observeFirst = true, freshChat = true).isEmpty())
+    }
+
     private open class FakeSearchDevice : DeviceController {
         var launched = false
         override suspend fun snapshot() = throw UnsupportedOperationException()
