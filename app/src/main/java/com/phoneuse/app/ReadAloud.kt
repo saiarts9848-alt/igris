@@ -35,6 +35,7 @@ object ReadAloud {
     private var ready = false
     private var pending: Pair<String, Locale>? = null
     private var triedFallbackEngine = false
+    private var systemTtsUnavailable = false
 
     /** Each reading's chunks share a number; only the last chunk's end clears [speaking]. */
     private var reading = 0
@@ -57,7 +58,7 @@ object ReadAloud {
         onMain {
             synchronized(this) {
                 appContext = app
-                if (tts == null) {
+                if (tts == null && !systemTtsUnavailable) {
                     triedFallbackEngine = false
                     initEngine(app, enginePackage = null)
                 }
@@ -74,6 +75,10 @@ object ReadAloud {
         onMain {
             synchronized(this) {
                 appContext = app
+                if (systemTtsUnavailable) {
+                    speakViaGemini(plain)
+                    return@synchronized
+                }
                 val engine = tts
                 if (engine == null) {
                     pending = plain to locale
@@ -98,6 +103,7 @@ object ReadAloud {
     }
 
     fun stop() {
+        com.phoneuse.voice.GeminiSpeechPlayer.stop { active -> _speaking.value = active }
         onMain {
             synchronized(this) {
                 pending = null
@@ -106,6 +112,15 @@ object ReadAloud {
                 _speaking.value = false
             }
         }
+    }
+
+    private fun speakViaGemini(plainText: String) {
+        com.phoneuse.voice.GeminiSpeechPlayer.speak(
+            http = AppGraph.http,
+            keysProvider = { AppGraph.settings.geminiKeys() },
+            text = plainText,
+            onSpeakingChanged = { active -> _speaking.value = active },
+        )
     }
 
     private fun initEngine(app: Context, enginePackage: String?) {
@@ -142,10 +157,17 @@ object ReadAloud {
                 Log.i(TAG, "Retrying TTS with fallback engine: $fallbackPkg")
                 initEngine(app, fallbackPkg)
             } else {
+                systemTtsUnavailable = true
+                val toSpeak = pending?.first
                 pending = null
+                if (!toSpeak.isNullOrBlank()) {
+                    Log.i(TAG, "No system TTS engine available; using built-in GeminiSpeechPlayer")
+                    speakViaGemini(toSpeak)
+                }
             }
             return
         }
+        systemTtsUnavailable = false
         ready = true
         runCatching { engine.setAudioAttributes(speechAttributes) }
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
