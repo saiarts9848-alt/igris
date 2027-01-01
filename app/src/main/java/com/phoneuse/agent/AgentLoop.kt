@@ -265,10 +265,12 @@ class AgentLoop(
         attached: Boolean,
     ) {
         val input = ArrayList<InputItem>(history)
-        if (localRouter && !attached && images.isEmpty() && !observeFirst && message.length <= 160) {
+        if (localRouter && !attached && images.isEmpty() && ((!observeFirst && message.length <= 160) || com.phoneuse.research.ResearchSkill.matches(message))) {
             val local = executor.tryLocalRoute(message)
             if (local != null) {
-                emit(AgentEvent.DeviceUse)
+                if (local.action !is LocalCommandRouter.LocalAction.Research) {
+                    emit(AgentEvent.DeviceUse)
+                }
                 emit(AgentEvent.Finished(local.summary, local.stayInApp))
                 return
             }

@@ -184,9 +184,23 @@ class IgrisVoiceService : Service() {
         return speakInternal(plain)
     }
 
-    private fun speakInternal(text: String): Boolean {
+    /** Speaks an English (en-US) research/compare summary immediately via the single [TextToSpeech] instance. */
+    fun speakEnglish(rawText: String): Boolean {
+        val plain = ReadAloud.plain(rawText).replace(Regex("\\s+"), " ").trim()
+        if (plain.isBlank()) return false
+        if (!ttsReady) {
+            pendingSpeech = plain
+            return false
+        }
+        return speakInternal(plain, Locale.US)
+    }
+
+    private fun speakInternal(text: String, locale: Locale? = null): Boolean {
         return runCatching {
             val engine = tts ?: return false
+            if (locale != null && engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) {
+                engine.language = locale
+            }
             val max = (TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(200)
             val parts = text.chunked(max)
             for (i in parts.indices) {
@@ -431,8 +445,24 @@ class IgrisVoiceService : Service() {
             }
         }
 
-        // 1. Always try LocalCommandRouter first (0 LLM tokens!).
+        // 1. Always try Lane 1 (ResearchSkill + LocalCommandRouter) first!
         val controller = PhoneUseAccessibilityService.instance?.controller
+        if (com.phoneuse.research.ResearchSkill.matches(clean)) {
+            val result = com.phoneuse.research.ResearchSkill.execute(
+                rawCommand = clean,
+                notesStore = AppGraph.notes,
+                http = AppGraph.http,
+                settings = AppGraph.settings,
+                pageTextProvider = {
+                    val snap = runCatching { controller?.snapshot() }.getOrNull()
+                    if (snap != null) com.phoneuse.screen.TreeCompressor.extractReadablePageText(snap) else ""
+                },
+            )
+            if (!speakEnglish(result.spokenText)) {
+                ReadAloud.speak(applicationContext, result.spokenText)
+            }
+            return
+        }
         val apps = if (controller != null) runCatching { controller.installedApps() }.getOrDefault(emptyList()) else emptyList()
         val route = LocalCommandRouter.tryRoute(clean, apps)
         if (route != null && controller != null) {

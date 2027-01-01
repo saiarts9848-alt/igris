@@ -52,6 +52,10 @@ object AppGraph {
     lateinit var memories: SqliteMemoryStore
         private set
 
+    /** Built-in local research notes vault. */
+    lateinit var notes: com.phoneuse.notes.IgrisNotesStore
+        private set
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     /**
@@ -129,6 +133,7 @@ object AppGraph {
         }
         usage = UsageStore(app)
         memories = SqliteMemoryStore(app)
+        notes = com.phoneuse.notes.IgrisNotesStore(app)
         connectors = Connectors(
             http,
             ConnectorStore(read = { settings.readSecret(it) }, write = { k, v -> settings.writeSecret(k, v) }),

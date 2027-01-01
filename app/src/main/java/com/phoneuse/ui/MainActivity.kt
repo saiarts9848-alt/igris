@@ -126,7 +126,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, ROUTINES }
+private enum class Screen { CHAT, SETTINGS, USAGE, MEMORY, CONNECTORS, ROUTINES, NOTES }
 
 class MainActivity : ComponentActivity() {
     /** Bumped on every resume so screens re-read state changed in system settings. */
@@ -500,6 +500,7 @@ private fun AppRoot(
     BackHandler(enabled = screen == Screen.MEMORY) { screen = if (memoryFrom == Screen.MEMORY) Screen.CHAT else memoryFrom }
     BackHandler(enabled = screen == Screen.CONNECTORS) { screen = Screen.SETTINGS }
     BackHandler(enabled = screen == Screen.ROUTINES) { screen = Screen.CHAT }
+    BackHandler(enabled = screen == Screen.NOTES) { screen = Screen.CHAT }
     val routineList by remember { com.phoneuse.routine.RoutineSystem.get(context).store.routines }.collectAsState()
 
     // Read inside the movable chat pane, which keeps the first lambda it was given.
@@ -706,6 +707,13 @@ private fun AppRoot(
                         modifier = Modifier.widthIn(max = 640.dp),
                     )
                 }
+                Screen.NOTES -> Box(Modifier.fillMaxSize().windowInsetsPadding(topInsets), contentAlignment = Alignment.TopCenter) {
+                    com.phoneuse.ui.notes.NotesScreen(
+                        store = AppGraph.notes,
+                        onBack = if (tabs) null else ({ screen = Screen.CHAT }),
+                        modifier = Modifier.widthIn(max = 640.dp),
+                    )
+                }
                 Screen.CHAT -> {
                     when {
                         // Unfolded, tablets and tabletop: the single chat, centered, with the tab bar.
@@ -731,7 +739,7 @@ private fun AppRoot(
             }
         }
 
-        val onTab = screen == Screen.CHAT || screen == Screen.ROUTINES || (screen == Screen.SETTINGS && !settingsSubPage) || (screen == Screen.MEMORY && memoryFrom == Screen.MEMORY)
+        val onTab = screen == Screen.CHAT || screen == Screen.ROUTINES || screen == Screen.NOTES || (screen == Screen.SETTINGS && !settingsSubPage) || (screen == Screen.MEMORY && memoryFrom == Screen.MEMORY)
         var barHeight by remember { mutableStateOf(0.dp) }
         val density = LocalDensity.current
         val barShown = tabs && onTab
@@ -745,6 +753,7 @@ private fun AppRoot(
                     listOf(
                         PuTab(Screen.CHAT, tr("Chat", "채팅"), PuIcons.Chat, PuIcons.ChatFilled, badge = screen != Screen.CHAT && asking != null),
                         PuTab(Screen.ROUTINES, tr("Routines", "루틴"), PuIcons.Clock, PuIcons.ClockFilled),
+                        PuTab(Screen.NOTES, tr("Notes", "노트"), com.phoneuse.ui.notes.NotesIcons.Outline, com.phoneuse.ui.notes.NotesIcons.Filled),
                         PuTab(Screen.MEMORY, tr("Memory", "기억"), com.phoneuse.ui.memory.MemoryIcons.Outline, com.phoneuse.ui.memory.MemoryIcons.Filled),
                         PuTab(Screen.SETTINGS, tr("Settings", "설정"), PuIcons.Gear, PuIcons.Gear),
                     ),

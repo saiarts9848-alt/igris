@@ -20,6 +20,7 @@ object LocalCommandRouter {
         data class Timer(val seconds: Int) : LocalAction
         data class SearchInApp(val packageName: String, val appLabel: String, val query: String) : LocalAction
         data class PlayInApp(val packageName: String, val query: String?, val fallbackUri: String? = null) : LocalAction
+        data class Research(val rawCommand: String) : LocalAction
     }
 
     data class LocalRoute(
@@ -205,7 +206,15 @@ object LocalCommandRouter {
         packageInstalled: (String) -> Boolean = { pkg -> installedApps.any { it.packageName == pkg } },
     ): LocalRoute? {
         val text = userText.trim().replace(Regex("[.!?]+$"), "").trim()
-        if (text.isEmpty() || text.length > 160) return null
+        if (text.isEmpty()) return null
+        if (com.phoneuse.research.ResearchSkill.matches(text)) {
+            return LocalRoute(
+                summary = tr("Researching…", "조사 중이에요…"),
+                stayInApp = true,
+                action = LocalAction.Research(text),
+            )
+        }
+        if (text.length > 160) return null
 
         // 1. Flashlight
         if (FLASHLIGHT_ON.matches(text)) {

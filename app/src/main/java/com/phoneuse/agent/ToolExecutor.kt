@@ -501,6 +501,24 @@ class ToolExecutor(
                 val args = JsonObject(mapOf("seconds" to JsonPrimitive(action.seconds))).toString()
                 !execute(InputItem.FunctionCall("local_timer", "set_timer", args), null).output.startsWith("ERROR")
             }
+            is LocalCommandRouter.LocalAction.Research -> {
+                val ctx = appContext ?: return null
+                val result = com.phoneuse.research.ResearchSkill.execute(
+                    rawCommand = action.rawCommand,
+                    notesStore = com.phoneuse.app.AppGraph.notes,
+                    http = com.phoneuse.app.AppGraph.http,
+                    settings = com.phoneuse.app.AppGraph.settings,
+                    pageTextProvider = {
+                        val snap = runCatching { device.snapshot() }.getOrNull()
+                        if (snap != null) com.phoneuse.screen.TreeCompressor.extractReadablePageText(snap) else ""
+                    },
+                )
+                return LocalCommandRouter.LocalRoute(
+                    summary = result.spokenText,
+                    stayInApp = true,
+                    action = action,
+                )
+            }
             null -> false
         }
         return if (ok) route else null

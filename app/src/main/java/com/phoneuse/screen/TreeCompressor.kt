@@ -284,4 +284,39 @@ object TreeCompressor {
         if (cut > 0 && t[cut - 1].isHighSurrogate()) cut--
         return t.take(cut) + "..."
     }
+
+    /**
+     * Extracts clean, deduplicated readable text from the current screen snapshot (app windows first),
+     * suitable for zero-click page comparison without coordinates or UI chrome noise.
+     */
+    fun extractReadablePageText(s: ScreenSnapshot, maxChars: Int = 2_400): String {
+        val roots = s.appRoots.ifEmpty { s.roots }
+        if (roots.isEmpty()) return ""
+        val seen = LinkedHashSet<String>()
+        val out = StringBuilder()
+
+        fun walk(n: UiNode) {
+            if (out.length >= maxChars) return
+            if (visible(n, s)) {
+                ownText(n)?.let { raw ->
+                    val clean = normalize(raw)
+                    if (clean.length >= 2 && seen.add(clean)) {
+                        if (out.isNotEmpty()) out.append('\n')
+                        out.append(clean)
+                    }
+                }
+            }
+            if (isSurface(n.className)) return
+            for (c in n.children) {
+                if (out.length >= maxChars) break
+                walk(c)
+            }
+        }
+
+        for (r in roots) {
+            if (out.length >= maxChars) break
+            walk(r)
+        }
+        return if (out.length <= maxChars) out.toString() else out.substring(0, maxChars)
+    }
 }
