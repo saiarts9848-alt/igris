@@ -65,13 +65,15 @@ jobs:
             echo "Skipping release update: ${{ github.sha }} is older than main ($LATEST_SHA)"
             exit 0
           fi
+          zip -j igris-debug.zip igris-debug.apk
+          zip -j igris-android10-api29-debug.zip igris-android10-api29-debug.apk
           TAG="latest-debug"
-          NOTES="Latest verified debug APKs built from commit ${{ github.sha }} — download the .apk file directly (DO NOT extract it, tap it to install)."
+          NOTES="Latest verified debug APK zips built from commit ${{ github.sha }} — download the .zip file and extract the .apk to install."
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" igris-debug.apk igris-android10-api29-debug.apk --clobber
+            gh release upload "$TAG" igris-debug.zip igris-android10-api29-debug.zip igris-debug.apk igris-android10-api29-debug.apk --clobber
             gh release edit "$TAG" --title "Igris Debug APK (latest)" --notes "$NOTES"
           else
-            gh release create "$TAG" igris-debug.apk igris-android10-api29-debug.apk --prerelease --title "Igris Debug APK (latest)" --notes "$NOTES"
+            gh release create "$TAG" igris-debug.zip igris-android10-api29-debug.zip igris-debug.apk igris-android10-api29-debug.apk --prerelease --title "Igris Debug APK (latest)" --notes "$NOTES"
           fi
 
       - name: Upload unit test report
