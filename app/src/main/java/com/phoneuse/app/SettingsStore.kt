@@ -244,7 +244,7 @@ class SettingsStore internal constructor(
     val treeFirst: Flow<Boolean> = store.data.map { it[TREE_FIRST] ?: true }
 
     /** Settings "답 소리 내어 읽기": replies are read aloud when a run ends; off by default. */
-    val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: false }
+    val readAloud: Flow<Boolean> = store.data.map { it[READ_ALOUD] ?: true }
 
     /** Settings "고급 › 실험 기능 › Gemini Live (실험)": shows Gemini Live in the chat's ⋯ menu; on by default. */
     val geminiLive: Flow<Boolean> = store.data.map { it[GEMINI_LIVE] ?: true }

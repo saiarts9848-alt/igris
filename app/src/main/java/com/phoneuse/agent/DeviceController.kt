@@ -116,6 +116,7 @@ interface DeviceController {
     suspend fun panelPackage(action: String): String? = null
     suspend fun openPanel(action: String, pkg: String): Boolean = false
     suspend fun openUri(uri: String): Boolean
+    suspend fun openUri(uri: String, packageName: String?): Boolean = openUri(uri)
     suspend fun installedApps(): List<AppInfo>
     suspend fun waitForIdle(timeoutMs: Long = 3000)
 

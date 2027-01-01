@@ -204,6 +204,11 @@ class AgentRunner(
         // The screen stays on from a run's first use of the device (engage) to the run's end; chat-only runs
         // never hold it.
         scope.launch { running.collect { if (!it) awake.release() } }
+        scope.launch {
+            if (runCatching { settings.readAloud.first() }.getOrDefault(true)) {
+                ReadAloud.warmUp(context)
+            }
+        }
     }
 
     /**

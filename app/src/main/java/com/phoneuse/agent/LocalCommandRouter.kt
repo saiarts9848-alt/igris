@@ -18,6 +18,7 @@ object LocalCommandRouter {
         data class Media(val command: String) : LocalAction
         data class Alarm(val hour: Int, val minute: Int) : LocalAction
         data class Timer(val seconds: Int) : LocalAction
+        data class SearchInApp(val packageName: String, val appLabel: String, val query: String) : LocalAction
     }
 
     data class LocalRoute(
@@ -29,17 +30,43 @@ object LocalCommandRouter {
     )
 
     private const val YOUTUBE_PKG = "com.google.android.youtube"
+    private const val YT_MUSIC_PKG = "com.google.android.apps.youtube.music"
+    private const val MAPS_PKG = "com.google.android.apps.maps"
+    private const val SPOTIFY_PKG = "com.spotify.music"
+    private const val PLAY_STORE_PKG = "com.android.vending"
+    private val BROWSER_PKGS = setOf(
+        "com.android.chrome",
+        "org.mozilla.firefox",
+        "com.brave.browser",
+        "com.microsoft.emmx",
+        "com.opera.browser",
+        "com.duckduckgo.mobile.android",
+        "com.sec.android.app.sbrowser",
+    )
 
     /** Common Korean/English aliases mapped to lowercase canonical app labels. */
     private val APP_ALIASES: Map<String, List<String>> = mapOf(
         "유튜브" to listOf("youtube"),
+        "유투브" to listOf("youtube"),
+        "yt" to listOf("youtube"),
+        "유튜브 뮤직" to listOf("yt music", "youtube music"),
         "설정" to listOf("settings"),
         "카메라" to listOf("camera"),
         "시계" to listOf("clock"),
         "갤러리" to listOf("gallery", "photos"),
         "크롬" to listOf("chrome"),
         "지도" to listOf("maps", "google maps"),
-        "유투브" to listOf("youtube"),
+        "구글 지도" to listOf("maps", "google maps"),
+        "플레이스토어" to listOf("play store", "google play store"),
+        "플레이 스토어" to listOf("play store", "google play store"),
+        "스포티파이" to listOf("spotify"),
+        "왓츠앱" to listOf("whatsapp"),
+        "텔레그램" to listOf("telegram"),
+        "인스타" to listOf("instagram"),
+        "인스타그램" to listOf("instagram"),
+        "연락처" to listOf("contacts"),
+        "메시지" to listOf("messages"),
+        "문자" to listOf("messages"),
     )
 
     private val YT_SEARCH_EN = Regex(
@@ -51,6 +78,26 @@ object LocalCommandRouter {
         RegexOption.IGNORE_CASE,
     )
     private val YT_SEARCH_KO = Regex("""^(?:유튜브|유투브)(?:에서)?\s+(.+?)\s*(?:검색|찾아줘|검색해줘|틀어줘|재생해줘)$""")
+
+    private val APP_SEARCH_OPEN_EN = Regex(
+        """^(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+app)?\s+and\s+(?:search(?:\s+for)?|find|look\s+up|play)\s+(.+)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val APP_SEARCH_IN_EN = Regex(
+        """^(?:search(?:\s+for)?|find|look\s+up|play)\s+(.+?)\s+(?:on|in)\s+(?:the\s+)?(.+?)(?:\s+app)?$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val APP_SEARCH_FOR_EN = Regex(
+        """^search\s+(?:on\s+|in\s+)?(.+?)\s+for\s+(.+)$""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val APP_SEARCH_KO = Regex(
+        """^(.+?)(?:에서|를\s*열고|을\s*열고|\s+열고)\s+(.+?)\s*(?:검색해줘|검색해|검색|찾아줘|찾아|틀어줘|재생해줘)$""",
+    )
+    private val MULTI_STEP_GUARD = Regex(
+        """(?:,\s*and\b|\band\s+(?:then|send|message|text|call|turn|set|delete|remove|buy|pay|order|share|reply)\b)""",
+        RegexOption.IGNORE_CASE,
+    )
 
     private val OPEN_APP_EN = Regex("""^(?:open|launch|start)\s+(?:the\s+)?(.+?)(?:\s+app)?$""", RegexOption.IGNORE_CASE)
     private val OPEN_APP_KO = Regex("""^(.+?)\s*(?:앱\s*)?(?:열어줘|열어|실행해줘|실행|켜줘)$""")
@@ -229,7 +276,7 @@ object LocalCommandRouter {
             ?: YT_SEARCH_DIRECT_EN.matchEntire(text)
             ?: YT_SEARCH_KO.matchEntire(text))
             ?.groupValues?.get(1)?.trim()
-        if (!ytQuery.isNullOrEmpty() && packageInstalled(YOUTUBE_PKG)) {
+        if (!ytQuery.isNullOrEmpty() && !MULTI_STEP_GUARD.containsMatchIn(ytQuery) && packageInstalled(YOUTUBE_PKG)) {
             val encoded = URLEncoder.encode(ytQuery, StandardCharsets.UTF_8.name())
             val uri = "https://www.youtube.com/results?search_query=$encoded"
             return LocalRoute(
@@ -241,7 +288,33 @@ object LocalCommandRouter {
             )
         }
 
-        // 6. Simple app launch (strictly resolved from cached launcher labels, NOT raw package names)
+        // 6. Fast search in ANY installed app (deep link when known, else zero-LLM UI search)
+        extractAppSearch(text)?.let { (appName, rawQuery) ->
+            val query = rawQuery.trim()
+            if (query.isEmpty() || MULTI_STEP_GUARD.containsMatchIn(appName) || MULTI_STEP_GUARD.containsMatchIn(query)) {
+                return null
+            }
+            val app = resolveApp(appName, installedApps) ?: return null
+            if (!packageInstalled(app.packageName)) return null
+            val deepUri = buildSearchUri(app.packageName, query)
+            if (deepUri != null) {
+                return LocalRoute(
+                    uri = deepUri,
+                    packageName = app.packageName,
+                    summary = tr("Searched \"$query\" in ${app.label}.", "${app.label}에서 \"$query\" 검색 결과를 열었어요."),
+                    stayInApp = true,
+                    action = LocalAction.OpenUri(deepUri, app.packageName),
+                )
+            }
+            return LocalRoute(
+                packageName = app.packageName,
+                summary = tr("Searched \"$query\" in ${app.label}.", "${app.label}에서 \"$query\"를 검색했어요."),
+                stayInApp = true,
+                action = LocalAction.SearchInApp(app.packageName, app.label, query),
+            )
+        }
+
+        // 7. Simple app launch (strictly resolved from cached launcher labels, NOT raw package names)
         val appCandidate = (OPEN_APP_EN.matchEntire(text) ?: OPEN_APP_KO.matchEntire(text))
             ?.groupValues?.get(1)?.trim()
         if (!appCandidate.isNullOrEmpty() && !appCandidate.contains(" and ", ignoreCase = true)) {
@@ -256,5 +329,34 @@ object LocalCommandRouter {
         }
 
         return null
+    }
+
+    private fun extractAppSearch(text: String): Pair<String, String>? {
+        APP_SEARCH_OPEN_EN.matchEntire(text)?.let { m ->
+            return m.groupValues[1].trim() to m.groupValues[2].trim()
+        }
+        APP_SEARCH_IN_EN.matchEntire(text)?.let { m ->
+            return m.groupValues[2].trim() to m.groupValues[1].trim()
+        }
+        APP_SEARCH_FOR_EN.matchEntire(text)?.let { m ->
+            return m.groupValues[1].trim() to m.groupValues[2].trim()
+        }
+        APP_SEARCH_KO.matchEntire(text)?.let { m ->
+            return m.groupValues[1].trim() to m.groupValues[2].trim()
+        }
+        return null
+    }
+
+    private fun buildSearchUri(packageName: String, query: String): String? {
+        val encoded = URLEncoder.encode(query, StandardCharsets.UTF_8.name())
+        return when {
+            packageName == YOUTUBE_PKG -> "https://www.youtube.com/results?search_query=$encoded"
+            packageName == YT_MUSIC_PKG -> "https://music.youtube.com/search?q=$encoded"
+            packageName == MAPS_PKG -> "geo:0,0?q=$encoded"
+            packageName == SPOTIFY_PKG -> "spotify:search:$encoded"
+            packageName == PLAY_STORE_PKG -> "market://search?q=$encoded"
+            packageName in BROWSER_PKGS -> "https://www.google.com/search?q=$encoded"
+            else -> null
+        }
     }
 }

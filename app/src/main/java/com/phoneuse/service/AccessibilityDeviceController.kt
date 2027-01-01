@@ -683,13 +683,19 @@ class AccessibilityDeviceController(
                     s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)?.takeIf { matches(it) && it.isFocused }
                 },
             )?.let { return it }
-        } else if (live != null && live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
-        // Fallback: tap the field and type into whatever took input focus, if it is safe to.
+        } else if (live != null) {
+            if (!live.isFocused && live.isFocusable) {
+                live.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            }
+            if (live.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) return true
+        }
+        // Fallback: tap the field and poll briefly for focus, then set text immediately.
         val d = displayBounds(s)
         val b = node.bounds.clippedTo(d.width(), d.height())
         if (!tap(b.centerX, b.centerY)) return false
-        delay(200)
-        val focused = s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
+        val focused = pollUntil(maxMs = 220L, stepMs = 25L) {
+            s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT)
+        } ?: return false
         val ownWindow = focused.packageName?.toString() == AccessibilityTreeReader.OWN_PACKAGE
         if (focused.isPassword || !focused.isEditable || ownWindow) return false
         // Only the field that was tapped: a missed tap leaves focus where it was, and that field's text must not
@@ -701,8 +707,16 @@ class AccessibilityDeviceController(
     }
 
     override suspend fun imeEnter(node: UiNode): Boolean {
-        val live = AccessibilityTreeReader(service()).resolve(node) ?: return false
-        return live.performAction(AccessibilityAction.ACTION_IME_ENTER.id)
+        val s = service()
+        val live = AccessibilityTreeReader(s).resolve(node)
+        val target = when {
+            live != null && live.isFocused -> live
+            else -> s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: live
+        } ?: return false
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            if (target.performAction(AccessibilityAction.ACTION_IME_ENTER.id)) return true
+        }
+        return false
     }
 
     override suspend fun scroll(node: UiNode?, direction: String): Boolean {
@@ -807,7 +821,9 @@ class AccessibilityDeviceController(
      * own screens or files ([OpenUriPolicy]); an intent: URI loses its selector, clip data and launch flags (no
      * FLAG_GRANT_* that would hand our files to another app).
      */
-    override suspend fun openUri(uri: String): Boolean {
+    override suspend fun openUri(uri: String): Boolean = openUri(uri, null)
+
+    override suspend fun openUri(uri: String, packageName: String?): Boolean {
         val s = service()
         if (OpenUriPolicy.refusal(uri, s.packageName) != null) return false
         val intent = try {
@@ -821,6 +837,9 @@ class AccessibilityDeviceController(
             }
         } catch (_: URISyntaxException) {
             return false
+        }
+        if (packageName != null && packageName != s.packageName && intent.`package` == null) {
+            intent.setPackage(packageName)
         }
         // Checked again on the parsed intent, whatever spelling the URI used.
         if (intent.component?.packageName == s.packageName || intent.`package` == s.packageName) return false
@@ -841,13 +860,22 @@ class AccessibilityDeviceController(
             false
         }
 
+    @Volatile private var cachedApps: List<AppInfo>? = null
+    @Volatile private var cachedAppsAtMs: Long = 0L
+
     override suspend fun installedApps(): List<AppInfo> {
+        val now = SystemClock.uptimeMillis()
+        val cached = cachedApps
+        if (cached != null && now - cachedAppsAtMs < APPS_CACHE_TTL_MS) return cached
         val pm = service().packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         return withContext(Dispatchers.Default) {
-            pm.queryIntentActivities(intent, 0)
+            val list = pm.queryIntentActivities(intent, 0)
                 .distinctBy { it.activityInfo.packageName }
                 .map { AppInfo(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
+            cachedApps = list
+            cachedAppsAtMs = SystemClock.uptimeMillis()
+            list
         }
     }
 
@@ -961,11 +989,12 @@ class AccessibilityDeviceController(
         /** How far up from the named element a clickable parent is looked for (a label inside a list row). */
         const val CLICK_PARENT_DEPTH = 3
         const val TAP_MS = 50L
-        const val APP_WINDOW_WAIT_MS = 2000L
-        const val APP_WINDOW_POLL_MS = 100L
+        const val APP_WINDOW_WAIT_MS = 1800L
+        const val APP_WINDOW_POLL_MS = 60L
+        const val APPS_CACHE_TTL_MS = 30_000L
 
         /** How long a window with nothing in it is waited for (a page not laid out yet). */
-        const val BLANK_WAIT_MS = 1000L
+        const val BLANK_WAIT_MS = 900L
         const val LONG_PRESS_MS = 600L
         const val MIN_GESTURE_MS = 1L
         const val MAX_GESTURE_MS = 10_000L
@@ -975,24 +1004,24 @@ class AccessibilityDeviceController(
         const val EDGE_BOTTOM_DP = 56
         val DIRECTIONS = setOf("up", "down", "left", "right")
         val SETTINGS_ACTION = Regex("""^android\.settings\.[A-Z_]+$""")
-        val SETTLE = SettlePolicy()
+        val SETTLE = SettlePolicy(firstEventMs = 450, quietMs = 120, capMs = 1200, stableGapMs = 100, animatedCapMs = 550)
 
         /**
          * Opening an app: a cold start can sit on a quiet splash screen, so a stable screen counts only after
          * [SettlePolicy.firstEventMs]; before that only quiet ends the wait.
          */
-        val APP_SETTLE = SettlePolicy(firstEventMs = 1500, quietMs = 300, capMs = 3000, animatedCapMs = 2000, sampleFromMs = 1500)
+        val APP_SETTLE = SettlePolicy(firstEventMs = 1000, quietMs = 200, capMs = 2200, animatedCapMs = 1400, sampleFromMs = 900)
 
-        /** Opening a link or intent: like an app, but a link that changes nothing gives up after 800 ms. */
-        val LINK_SETTLE = SettlePolicy(firstEventMs = 800, quietMs = 300, capMs = 3000, animatedCapMs = 1500, sampleFromMs = 800)
+        /** Opening a link or intent: like an app, but a link that changes nothing gives up after 600 ms. */
+        val LINK_SETTLE = SettlePolicy(firstEventMs = 600, quietMs = 200, capMs = 2000, animatedCapMs = 1100, sampleFromMs = 600)
 
         /**
          * Quick settles for speculative steps (see [Speculation]): they end at the first quiet point or a short
          * cap, and the agent loop watches the screen for the rest of the full settle while the model thinks.
          */
-        val QUICK_SETTLE = SettlePolicy(firstEventMs = 250, quietMs = 150, capMs = 600, animatedCapMs = 400)
-        val QUICK_APP_SETTLE = SettlePolicy(firstEventMs = 600, quietMs = 300, capMs = 1200, animatedCapMs = 900, sampleFromMs = 600)
-        val QUICK_LINK_SETTLE = SettlePolicy(firstEventMs = 400, quietMs = 300, capMs = 1200, animatedCapMs = 800, sampleFromMs = 400)
+        val QUICK_SETTLE = SettlePolicy(firstEventMs = 180, quietMs = 100, capMs = 450, animatedCapMs = 300)
+        val QUICK_APP_SETTLE = SettlePolicy(firstEventMs = 450, quietMs = 200, capMs = 950, animatedCapMs = 700, sampleFromMs = 450)
+        val QUICK_LINK_SETTLE = SettlePolicy(firstEventMs = 300, quietMs = 200, capMs = 900, animatedCapMs = 600, sampleFromMs = 300)
 
         /** How old a settle sample may be and still stand in for the read after the settle. */
         const val SAMPLE_REUSE_MS = 400L
@@ -1024,6 +1053,16 @@ class AccessibilityDeviceController(
     }
 }
 
+private suspend inline fun <T : Any> pollUntil(maxMs: Long, stepMs: Long, check: () -> T?): T? {
+    val start = SystemClock.uptimeMillis()
+    while (true) {
+        check()?.let { return it }
+        val left = maxMs - (SystemClock.uptimeMillis() - start)
+        if (left <= 0) return null
+        delay(minOf(stepMs, left))
+    }
+}
+
 /** Null means the field refused the first write, so the caller should use its normal tap fallback. */
 internal suspend fun <T : Any> setHintedText(
     field: T,
@@ -1035,20 +1074,29 @@ internal suspend fun <T : Any> setHintedText(
     focusable: Boolean = true,
 ): Boolean? {
     if (!write(field)) return null
-    delay(200)
-    // An accepted value may have been formatted, capitalized or truncated by the app.
-    val value = read(field) ?: return false
+    // Fast-poll instead of sleeping a full 200ms when the app updates immediately.
+    var value: String? = null
+    for (i in 0 until 8) {
+        delay(25)
+        value = read(field) ?: return false
+        if (value.isNotEmpty() && (focusable || value != text)) return true
+    }
+    val latest = value ?: return false
     // A non-focusable placeholder can echo the exact draft until expansion replaces it with an empty editor.
-    if (value.isNotEmpty() && (focusable || value != text)) return true
-    if (!open()) return value.isNotEmpty()
-    repeat(12) {
-        delay(100)
+    if (latest.isNotEmpty() && (focusable || latest != text)) return true
+    if (!open()) return latest.isNotEmpty()
+    repeat(16) {
+        delay(50)
         val editor = focused() ?: return@repeat
         val draft = read(editor) ?: return false
         if (draft.isNotEmpty()) return draft == text
         if (!write(editor)) return false
-        delay(200)
+        for (j in 0 until 8) {
+            delay(25)
+            val after = read(editor) ?: return false
+            if (after == text) return true
+        }
         return read(editor) == text
     }
-    return value.isNotEmpty() && !read(field).isNullOrEmpty()
+    return latest.isNotEmpty() && !read(field).isNullOrEmpty()
 }

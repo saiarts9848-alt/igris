@@ -460,8 +460,11 @@ class ToolExecutor(
         val ok = when (val action = route.action) {
             is LocalCommandRouter.LocalAction.OpenApp -> device.launchApp(action.packageName, fresh = false)
             is LocalCommandRouter.LocalAction.OpenUri -> {
-                val uriOk = device.openUri(action.uri)
+                val uriOk = device.openUri(action.uri, action.packageName)
                 if (!uriOk && action.packageName != null) device.launchApp(action.packageName, fresh = false) else uriOk
+            }
+            is LocalCommandRouter.LocalAction.SearchInApp -> {
+                FastAppSearch.searchInApp(device, action.packageName, action.query)
             }
             is LocalCommandRouter.LocalAction.Flashlight -> {
                 val args = JsonObject(mapOf("on" to JsonPrimitive(action.on))).toString()
@@ -469,12 +472,22 @@ class ToolExecutor(
             }
             is LocalCommandRouter.LocalAction.Volume -> {
                 val map = LinkedHashMap<String, kotlinx.serialization.json.JsonElement>()
-                map["action"] = JsonPrimitive(action.action)
-                action.level?.let { map["level"] = JsonPrimitive(it) }
-                !execute(InputItem.FunctionCall("local_vol", "set_volume", JsonObject(map).toString()), null).output.startsWith("ERROR")
+                when (action.action) {
+                    "mute" -> map["ringer"] = JsonPrimitive("mute")
+                    "set" -> action.level?.let { map["percent"] = JsonPrimitive(it) }
+                    "up", "down" -> {
+                        // Relative volume step via device_status + set_volume when percent isn't explicit.
+                        val status = execute(InputItem.FunctionCall("local_stat", "device_status", "{}"), null)
+                        val cur = Regex(""""media"\s*:\s*(\d+)""").find(status.output)?.groupValues?.get(1)?.toIntOrNull() ?: 50
+                        val next = if (action.action == "up") (cur + 15).coerceAtMost(100) else (cur - 15).coerceAtLeast(0)
+                        map["percent"] = JsonPrimitive(next)
+                    }
+                }
+                if (map.isEmpty()) false
+                else !execute(InputItem.FunctionCall("local_vol", "set_volume", JsonObject(map).toString()), null).output.startsWith("ERROR")
             }
             is LocalCommandRouter.LocalAction.Media -> {
-                val args = JsonObject(mapOf("command" to JsonPrimitive(action.command))).toString()
+                val args = JsonObject(mapOf("action" to JsonPrimitive(action.command))).toString()
                 !execute(InputItem.FunctionCall("local_media", "media_control", args), null).output.startsWith("ERROR")
             }
             is LocalCommandRouter.LocalAction.Alarm -> {

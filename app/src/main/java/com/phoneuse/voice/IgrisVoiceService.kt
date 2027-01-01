@@ -358,8 +358,11 @@ class IgrisVoiceService : Service() {
         return when (val action = route.action) {
             is LocalCommandRouter.LocalAction.OpenApp -> controller.launchApp(action.packageName, fresh = false)
             is LocalCommandRouter.LocalAction.OpenUri -> {
-                val uriOk = controller.openUri(action.uri)
+                val uriOk = controller.openUri(action.uri, action.packageName)
                 if (!uriOk && action.packageName != null) controller.launchApp(action.packageName, fresh = false) else uriOk
+            }
+            is LocalCommandRouter.LocalAction.SearchInApp -> {
+                com.phoneuse.agent.FastAppSearch.searchInApp(controller, action.packageName, action.query)
             }
             else -> {
                 val executor = ToolExecutor(controller, DENY_GATE, appContext = this)

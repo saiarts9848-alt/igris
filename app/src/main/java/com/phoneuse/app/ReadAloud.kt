@@ -32,6 +32,14 @@ object ReadAloud {
     /** True while a reply is being read; the chat's menu offers "읽기 멈추기" then. */
     val speaking: StateFlow<Boolean> = _speaking.asStateFlow()
 
+    /** Pre-initializes the TTS engine in the background so the first spoken reply starts immediately. */
+    @Synchronized
+    fun warmUp(context: Context) {
+        if (tts == null) {
+            tts = TextToSpeech(context.applicationContext) { status -> onInit(status) }
+        }
+    }
+
     /** Reads [text] (Markdown marks dropped) in [language] (a BCP-47 tag; null = the device language). */
     @Synchronized
     fun speak(context: Context, text: String, language: String? = null) {

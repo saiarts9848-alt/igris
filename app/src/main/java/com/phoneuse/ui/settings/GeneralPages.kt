@@ -148,7 +148,7 @@ internal fun VoicePage(settings: SettingsStore, onBack: () -> Unit, modifier: Mo
     val voice by settings.voiceLanguage.collectAsState(SettingsStore.DEFAULT_VOICE_LANGUAGE)
     val dictationWait by settings.dictationWaitSeconds.collectAsState(SettingsStore.DEFAULT_DICTATION_WAIT_SECONDS)
     val voiceAutoSend by settings.voiceAutoSend.collectAsState(true)
-    val readAloud by settings.readAloud.collectAsState(false)
+    val readAloud by settings.readAloud.collectAsState(true)
     val groqKey by settings.groqApiKey.collectAsState("")
     val useGroqWhisper by settings.useGroqWhisper.collectAsState(false)
     var choice by remember { mutableStateOf<Choice?>(null) }
