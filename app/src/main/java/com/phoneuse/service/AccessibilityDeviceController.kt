@@ -1100,29 +1100,20 @@ internal suspend fun <T : Any> setHintedText(
     focusable: Boolean = true,
 ): Boolean? {
     if (!write(field)) return null
-    // Fast-poll instead of sleeping a full 200ms when the app updates immediately.
-    var value: String? = null
-    for (i in 0 until 8) {
-        delay(25)
-        value = read(field) ?: return false
-        if (value.isNotEmpty() && (focusable || value != text)) return true
-    }
-    val latest = value ?: return false
+    delay(80)
+    // An accepted value may have been formatted, capitalized or truncated by the app.
+    val value = read(field) ?: return false
     // A non-focusable placeholder can echo the exact draft until expansion replaces it with an empty editor.
-    if (latest.isNotEmpty() && (focusable || latest != text)) return true
-    if (!open()) return latest.isNotEmpty()
+    if (value.isNotEmpty() && (focusable || value != text)) return true
+    if (!open()) return value.isNotEmpty()
     repeat(16) {
         delay(50)
         val editor = focused() ?: return@repeat
         val draft = read(editor) ?: return false
         if (draft.isNotEmpty()) return draft == text
         if (!write(editor)) return false
-        for (j in 0 until 8) {
-            delay(25)
-            val after = read(editor) ?: return false
-            if (after == text) return true
-        }
+        delay(80)
         return read(editor) == text
     }
-    return latest.isNotEmpty() && !read(field).isNullOrEmpty()
+    return value.isNotEmpty() && !read(field).isNullOrEmpty()
 }
