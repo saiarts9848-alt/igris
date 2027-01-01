@@ -130,7 +130,7 @@ class ToolExecutor(
     /** A routine run's saved message: user_authorized then skips SEND only for exactly it (see [FixedSend]). */
     val fixedSend: FixedSend? = null,
     /** The app context, for modules that read the phone themselves (see [ToolDeps.context]); null in unit tests. */
-    appContext: android.content.Context? = null,
+    private val appContext: android.content.Context? = null,
     /** How this run's model takes screenshots and names points on them. */
     private val vision: VisionProfile = VisionProfile.UNSCALED,
     internal val visionOnly: Boolean = false,

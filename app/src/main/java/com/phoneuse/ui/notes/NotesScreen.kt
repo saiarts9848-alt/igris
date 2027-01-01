@@ -12,11 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -139,7 +137,7 @@ fun NotesScreen(
                         fontFamily = PuSans,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Medium,
-                        color = c.ink,
+                        color = c.text,
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -149,7 +147,7 @@ fun NotesScreen(
                         ),
                         fontFamily = PuSans,
                         fontSize = 13.sp,
-                        color = c.muted,
+                        color = c.textSub,
                     )
                 }
             }
@@ -202,7 +200,7 @@ private fun NoteCard(
                     fontFamily = PuSans,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = c.ink,
+                    color = c.text,
                     maxLines = if (expanded) 3 else 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -210,20 +208,16 @@ private fun NoteCard(
                     text = "$dateLabel · ${note.sourceUrls.size} ${tr("sources", "출처")}",
                     fontFamily = PuSans,
                     fontSize = 12.sp,
-                    color = c.muted,
+                    color = c.textSub,
                 )
             }
             IconBtn(
+                icon = PuIcons.Close,
+                label = tr("Delete note", "노트 삭제"),
                 onClick = onDelete,
-                contentDescription = tr("Delete note", "노트 삭제"),
-            ) {
-                Icon(
-                    PuIcons.Close,
-                    contentDescription = null,
-                    tint = c.muted,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
+                tint = c.textSub,
+                iconSize = 18.dp,
+            )
         }
         Spacer(Modifier.height(6.dp))
         Text(
@@ -231,7 +225,7 @@ private fun NoteCard(
             fontFamily = PuSans,
             fontSize = 13.5.sp,
             lineHeight = 19.sp,
-            color = c.ink,
+            color = c.text,
             maxLines = if (expanded) Int.MAX_VALUE else 3,
             overflow = TextOverflow.Ellipsis,
         )
@@ -242,7 +236,7 @@ private fun NoteCard(
                 fontFamily = PuSans,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = c.muted,
+                color = c.textSub,
             )
             Spacer(Modifier.height(4.dp))
             note.verifiedFacts.forEach { fact ->
@@ -251,7 +245,7 @@ private fun NoteCard(
                     fontFamily = PuSans,
                     fontSize = 13.sp,
                     lineHeight = 18.sp,
-                    color = c.ink,
+                    color = c.text,
                     modifier = Modifier.padding(bottom = 2.dp),
                 )
             }
@@ -263,7 +257,7 @@ private fun NoteCard(
                 fontFamily = PuSans,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = c.muted,
+                color = c.textSub,
             )
             Spacer(Modifier.height(4.dp))
             note.sourceUrls.forEach { url ->

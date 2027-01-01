@@ -13,15 +13,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
-import android.media.AudioAttributes
 import android.media.AudioFormat
-import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
-import android.media.ToneGenerator
-import android.speech.tts.TextToSpeech
 import android.util.Log
-import android.widget.Toast
 import com.phoneuse.R
 import com.phoneuse.agent.LocalCommandRouter
 import com.phoneuse.agent.ToolExecutor
@@ -69,11 +64,8 @@ class IgrisVoiceService : Service() {
     private var screenOffJob: Job? = null
     private var receiverRegistered = false
 
-    @Volatile private var tts: TextToSpeech? = null
-    @Volatile private var isTtsReady = false
-    @Volatile private var pendingSpeech: String? = null
+    @Volatile private var speechPlayer: IgrisSpeechPlayer? = null
     @Volatile private var wakeEngine: WakeGrammarEngine? = null
-    @Volatile private var statusBanner: String? = null
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -100,43 +92,7 @@ class IgrisVoiceService : Service() {
     override fun onCreate() {
         super.onCreate()
         activeInstance = this
-        // Single TextToSpeech instance for the entire service lifecycle (never instantiated inside speak()).
-        tts = TextToSpeech(applicationContext) { status ->
-            val engine = tts
-            val engineCount = runCatching { engine?.engines?.size ?: 0 }.getOrDefault(0)
-            val usAvail = if (status == TextToSpeech.SUCCESS && engine != null) {
-                runCatching { engine.isLanguageAvailable(Locale.US) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-            } else {
-                TextToSpeech.LANG_NOT_SUPPORTED
-            }
-            Log.i(TTS_TAG, "init status=$status engines=$engineCount localeUS=$usAvail")
-
-            if (status != TextToSpeech.SUCCESS || engine == null || engineCount == 0) {
-                isTtsReady = false
-                pendingSpeech = null
-                showNoTtsEngineMessage()
-                return@TextToSpeech
-            }
-
-            runCatching {
-                engine.setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build(),
-                )
-            }
-            val locale = if (usAvail >= TextToSpeech.LANG_AVAILABLE) Locale.US else Locale.getDefault()
-            if (runCatching { engine.isLanguageAvailable(locale) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED) >= TextToSpeech.LANG_AVAILABLE) {
-                engine.language = locale
-            }
-            isTtsReady = true
-            statusBanner = null
-            pendingSpeech?.let { text ->
-                pendingSpeech = null
-                speakInternal(text)
-            }
-        }
+        speechPlayer = IgrisSpeechPlayer(applicationContext, AppGraph.http)
         registerReceiver(
             screenReceiver,
             IntentFilter().apply {
@@ -182,90 +138,26 @@ class IgrisVoiceService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Speaks a short confirmation using the single [TextToSpeech] instance created in [onCreate], or beep fallback. */
+    /** Speaks a short confirmation using [IgrisSpeechPlayer] (system TTS or built-in MP3 player). */
     fun speak(rawText: String) {
         val concise = shortConfirmation(rawText)
         if (concise.isBlank()) return
-        if (!isTtsReady) {
-            playConfirmationBeep()
-            showNoTtsEngineMessage()
-            return
-        }
-        if (!speakInternal(concise)) {
-            playConfirmationBeep()
+        val player = speechPlayer
+        if (player == null || !player.speak(concise, Locale.getDefault())) {
             ReadAloud.speak(applicationContext, concise)
         }
     }
 
-    /** Speaks a full answer (e.g. definition, summary, search result) using the single [TextToSpeech] instance. */
+    /** Speaks a full answer (e.g. definition, summary, search result) using [IgrisSpeechPlayer]. */
     fun speakAnswer(rawText: String): Boolean {
-        val plain = ReadAloud.plain(rawText).replace(Regex("\\s+"), " ").trim()
-        if (plain.isBlank()) return false
-        if (!isTtsReady) {
-            playConfirmationBeep()
-            showNoTtsEngineMessage()
-            return false
-        }
-        val ok = speakInternal(plain)
-        if (!ok) playConfirmationBeep()
-        return ok
+        val player = speechPlayer ?: return false
+        return player.speak(rawText, Locale.getDefault())
     }
 
-    /** Speaks an English (en-US) research/compare summary immediately via the single [TextToSpeech] instance. */
+    /** Speaks an English (en-US) research/compare summary immediately via [IgrisSpeechPlayer]. */
     fun speakEnglish(rawText: String): Boolean {
-        val plain = ReadAloud.plain(rawText).replace(Regex("\\s+"), " ").trim()
-        if (plain.isBlank()) return false
-        if (!isTtsReady) {
-            playConfirmationBeep()
-            showNoTtsEngineMessage()
-            return false
-        }
-        val ok = speakInternal(plain, Locale.US)
-        if (!ok) playConfirmationBeep()
-        return ok
-    }
-
-    private fun playConfirmationBeep() {
-        runCatching {
-            val tone = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
-            tone.startTone(ToneGenerator.TONE_PROP_ACK, 150)
-            scope.launch {
-                delay(220)
-                runCatching { tone.release() }
-            }
-        }
-    }
-
-    private fun showNoTtsEngineMessage() {
-        val msg = NO_TTS_ENGINE_MSG
-        if (statusBanner == msg) return
-        statusBanner = msg
-        Log.w(TTS_TAG, msg)
-        scope.launch {
-            runCatching {
-                getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification())
-            }
-            runCatching {
-                Toast.makeText(applicationContext, msg, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun speakInternal(text: String, locale: Locale? = null): Boolean {
-        return runCatching {
-            val engine = tts ?: return false
-            if (locale != null && engine.isLanguageAvailable(locale) >= TextToSpeech.LANG_AVAILABLE) {
-                engine.language = locale
-            }
-            val max = (TextToSpeech.getMaxSpeechInputLength() - 1).coerceAtLeast(200)
-            val parts = text.chunked(max)
-            for (i in parts.indices) {
-                val mode = if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
-                val rc = engine.speak(parts[i], mode, null, "$UTTERANCE_PREFIX-${System.nanoTime()}-$i")
-                if (rc != TextToSpeech.SUCCESS) return false
-            }
-            true
-        }.getOrDefault(false)
+        val player = speechPlayer ?: return false
+        return player.speak(rawText, Locale.US)
     }
 
     private fun stopListening() {
@@ -604,11 +496,8 @@ class IgrisVoiceService : Service() {
             runCatching { unregisterReceiver(screenReceiver) }
             receiverRegistered = false
         }
-        ttsReady = false
-        pendingSpeech = null
-        runCatching { tts?.stop() }
-        runCatching { tts?.shutdown() }
-        tts = null
+        speechPlayer?.shutdown()
+        speechPlayer = null
         if (activeInstance === this) activeInstance = null
         scope.cancel()
         super.onDestroy()
@@ -673,9 +562,6 @@ class IgrisVoiceService : Service() {
 
     companion object {
         private const val TAG = "IgrisVoiceService"
-        private const val TTS_TAG = "IgrisTTS"
-        const val NO_TTS_ENGINE_MSG = "No TTS engine found — install RHVoice or eSpeak NG"
-        private const val UTTERANCE_PREFIX = "igris-tts"
         private const val NOTIFICATION_ID = 0x5019
         const val ACTION_STOP = "com.phoneuse.voice.IGRIS_STOP"
         const val VOSK_MODEL_DIR = "vosk-model-small-en-us"
@@ -730,14 +616,9 @@ class IgrisVoiceService : Service() {
             runCatching { start(context.applicationContext) }
         }
 
-        /** Reuses the single [TextToSpeech] instance when [IgrisVoiceService] is active; returns false otherwise. */
+        /** Reuses [IgrisSpeechPlayer] when [IgrisVoiceService] is active; returns false otherwise. */
         fun speakReply(text: String): Boolean {
             val svc = activeInstance ?: return false
-            if (!svc.isTtsReady) {
-                svc.playConfirmationBeep()
-                svc.showNoTtsEngineMessage()
-                return false
-            }
             return svc.speakAnswer(text)
         }
 

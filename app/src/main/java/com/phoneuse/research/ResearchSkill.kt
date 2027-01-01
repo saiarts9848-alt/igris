@@ -568,7 +568,7 @@ object ResearchSkill {
                 )
                 try {
                     val turn = client.next(instructions, listOf(InputItem.UserText(prompt)), emptyList()) {}
-                    return@withContext turn.text.trim()
+                    return@withContext turn.text.orEmpty().trim()
                 } catch (e: ModelException) {
                     if (!e.isRateLimitOrQuota) throw e
                     logW("Gemini hit 429/quota, checking OpenRouter :free fallback")
@@ -593,7 +593,7 @@ object ResearchSkill {
                     http = http,
                 )
                 val turn = openRouterClient.next(instructions, listOf(InputItem.UserText(prompt)), emptyList()) {}
-                return@withContext turn.text.trim()
+                return@withContext turn.text.orEmpty().trim()
             }
 
             throw IllegalStateException("No available Gemini or OpenRouter API key for ResearchSkill")
