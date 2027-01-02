@@ -23,6 +23,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import com.phoneuse.R
 import androidx.compose.ui.geometry.CornerRadius
@@ -70,15 +71,18 @@ fun Buddy(
     tone: BuddyTone = BuddyTone.BRAND,
     level: Float = 0f,
 ) {
-    // Keep animation state references for smooth callers without unused-variable warnings.
     val loud by animateFloatAsState(level, spring(stiffness = Spring.StiffnessMediumLow), label = "loud")
-    val scale = 1f + (loud * 0.04f).coerceIn(0f, 0.06f)
     Box(
         modifier = modifier
-            .size(size * scale)
+            .size(size)
+            .graphicsLayer {
+                val s = 1f + (loud * 0.04f).coerceIn(0f, 0.06f)
+                scaleX = s
+                scaleY = s
+            }
             .clip(CircleShape)
             .background(Color(0xFF0D0E12))
-            .padding((size * 0.14f)),
+            .padding(size * 0.14f),
         contentAlignment = Alignment.Center,
     ) {
         Image(

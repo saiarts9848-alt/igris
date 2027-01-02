@@ -237,9 +237,9 @@ class IgrisVoiceService : Service() {
                     delay(500)
                     continue
                 }
-                val read = rec.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
+                val read = rec.read(buffer, 0, buffer.size, AudioRecord.READ_BLOCKING)
                 if (read <= 0) {
-                    delay(20)
+                    delay(50)
                     continue
                 }
                 val now = System.currentTimeMillis()

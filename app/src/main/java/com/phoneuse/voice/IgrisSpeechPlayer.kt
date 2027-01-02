@@ -1,6 +1,7 @@
 package com.phoneuse.voice
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -72,25 +73,37 @@ class IgrisSpeechPlayer(
         .build()
 
     init {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            val engine = tts
-            val engineCount = runCatching { engine?.engines?.size ?: 0 }.getOrDefault(0)
-            val usAvail = if (status == TextToSpeech.SUCCESS && engine != null) {
-                runCatching { engine.isLanguageAvailable(Locale.US) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
-            } else {
-                TextToSpeech.LANG_NOT_SUPPORTED
-            }
-            Log.i(TAG, "system TTS init status=$status engines=$engineCount localeUS=$usAvail")
-
-            if (status == TextToSpeech.SUCCESS && engine != null && engineCount > 0 && usAvail >= TextToSpeech.LANG_AVAILABLE) {
-                runCatching {
-                    engine.setAudioAttributes(speechAudioAttributes)
-                    engine.language = Locale.US
-                }
-                isSystemTtsReady = true
-            } else {
+        scope.launch(Dispatchers.IO) {
+            val hasEngine = runCatching {
+                context.packageManager.queryIntentServices(Intent("android.intent.action.TTS_SERVICE"), 0).isNotEmpty()
+            }.getOrDefault(false)
+            if (!hasEngine) {
                 isSystemTtsReady = false
                 onNoSystemTts?.invoke()
+                return@launch
+            }
+            withContext(Dispatchers.Main.immediate) {
+                tts = TextToSpeech(context.applicationContext) { status ->
+                    val engine = tts
+                    val engineCount = runCatching { engine?.engines?.size ?: 0 }.getOrDefault(0)
+                    val usAvail = if (status == TextToSpeech.SUCCESS && engine != null) {
+                        runCatching { engine.isLanguageAvailable(Locale.US) }.getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+                    } else {
+                        TextToSpeech.LANG_NOT_SUPPORTED
+                    }
+                    Log.i(TAG, "system TTS init status=$status engines=$engineCount localeUS=$usAvail")
+
+                    if (status == TextToSpeech.SUCCESS && engine != null && engineCount > 0 && usAvail >= TextToSpeech.LANG_AVAILABLE) {
+                        runCatching {
+                            engine.setAudioAttributes(speechAudioAttributes)
+                            engine.language = Locale.US
+                        }
+                        isSystemTtsReady = true
+                    } else {
+                        isSystemTtsReady = false
+                        onNoSystemTts?.invoke()
+                    }
+                }
             }
         }
     }
