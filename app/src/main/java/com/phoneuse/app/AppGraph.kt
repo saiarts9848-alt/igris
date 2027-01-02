@@ -108,6 +108,8 @@ object AppGraph {
             settings.controlSpeed.catch { emit(ControlSpeed.FAST) }.collect { SettleSpeed.scale = it.waitScale }
         }
         http = OkHttpClient.Builder()
+            .connectionPool(okhttp3.ConnectionPool(4, 2, TimeUnit.MINUTES))
+            .pingInterval(20, TimeUnit.SECONDS)
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(120, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)

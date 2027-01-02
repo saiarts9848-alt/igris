@@ -46,8 +46,9 @@ import com.phoneuse.ui.theme.TabTitle
 import com.phoneuse.ui.theme.pu
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 object NotesIcons {
@@ -171,6 +172,8 @@ fun NotesScreen(
     }
 }
 
+private val NOTE_CARD_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d, HH:mm", Locale.US)
+
 @Composable
 private fun NoteCard(
     note: IgrisNote,
@@ -180,7 +183,7 @@ private fun NoteCard(
 ) {
     val c = pu
     val dateLabel = remember(note.createdAtMs) {
-        SimpleDateFormat("MMM d, HH:mm", Locale.US).format(Date(note.createdAtMs))
+        NOTE_CARD_FMT.format(Instant.ofEpochMilli(note.createdAtMs).atZone(ZoneId.systemDefault()))
     }
     Column(
         Modifier

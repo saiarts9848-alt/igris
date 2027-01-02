@@ -33,8 +33,8 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
     fun snapshot(displayWidth: Int, displayHeight: Int, density: Float, budget: ReadBudget,
                  previewAreas: List<Bounds> = emptyList()): ScreenSnapshot {
         val windows = service.windows
-        // What each window covers, for the windows below it.
-        val covers = windows.map { w -> w.layer to (if (coversBelow(w)) regionRects(w) else emptyList()) }
+        val scratchRect = Rect()
+        val covers = windows.map { w -> w.layer to (if (coversBelow(w)) regionRects(w, scratchRect) else emptyList()) }
         val appRoots = ArrayList<UiNode>()
         val otherRoots = ArrayList<UiNode>()
         val systemIds = HashSet<Int>()
@@ -63,7 +63,7 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
             }
             if (isApp && firstAppPackage == null) firstAppPackage = pkg
             val above = covers.filter { it.first > w.layer }.flatMap { it.second }
-            val node = convert(root, w.id, emptyList(), above, displayWidth, displayHeight, budget, previewAreas)
+            val node = convert(root, w.id, emptyList(), above, displayWidth, displayHeight, budget, previewAreas, scratchRect)
             // App windows first (keeping their order), then system windows such as the status bar.
             if (isApp) {
                 appRoots.add(node)
@@ -98,19 +98,17 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
         else -> false
     }
 
-    private fun regionRects(w: AccessibilityWindowInfo): List<Bounds> {
+    private fun regionRects(w: AccessibilityWindowInfo, scratchRect: Rect): List<Bounds> {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val region = Region()
             w.getRegionInScreen(region)
             val out = ArrayList<Bounds>()
             val it = RegionIterator(region)
-            val r = Rect()
-            while (it.next(r)) out.add(Bounds(r.left, r.top, r.right, r.bottom))
+            while (it.next(scratchRect)) out.add(Bounds(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.bottom))
             return out
         }
-        val r = Rect()
-        w.getBoundsInScreen(r)
-        return listOf(Bounds(r.left, r.top, r.right, r.bottom))
+        w.getBoundsInScreen(scratchRect)
+        return listOf(Bounds(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.bottom))
     }
 
     @Suppress("DEPRECATION") // isChecked is deprecated only on API 36; minSdk is 30
@@ -123,27 +121,30 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
         height: Int,
         budget: ReadBudget,
         previewAreas: List<Bounds>,
+        scratchRect: Rect,
     ): UiNode {
-        val r = Rect()
-        n.getBoundsInScreen(r)
-        val bounds = Bounds(r.left, r.top, r.right, r.bottom)
+        n.getBoundsInScreen(scratchRect)
+        val bounds = Bounds(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.bottom)
         val visibleToUser = n.isVisibleToUser
         val offScreen = !bounds.isEmpty &&
             (bounds.right <= 0 || bounds.bottom <= 0 || bounds.left >= width || bounds.top >= height)
-        val children = ArrayList<UiNode>()
-        // A hidden view off the screen (a pre-laid-out page, an off-screen pager tab) shows nothing below it.
-        if (!(offScreen && !visibleToUser) && !budget.spent()) {
-            for (i in 0 until n.childCount) {
+        val childCount = if (!(offScreen && !visibleToUser) && !budget.spent()) n.childCount else 0
+        val children: List<UiNode> = if (childCount > 0) {
+            val list = ArrayList<UiNode>(childCount)
+            for (i in 0 until childCount) {
                 if (budget.truncated) break
                 val c = n.getChild(i) ?: continue
                 // Off-region subtrees (including embedded WebViews) may be slow. Only an
                 // advisory preview may prune them. Always descend through unknown bounds.
                 if (previewAreas.isNotEmpty()) {
-                    val area = boundsOf(c)
+                    val area = boundsOf(c, scratchRect)
                     if (!area.isEmpty && previewAreas.none(area::intersects)) continue
                 }
-                children.add(convert(c, windowId, path + i, above, width, height, budget, previewAreas))
+                list.add(convert(c, windowId, path + i, above, width, height, budget, previewAreas, scratchRect))
             }
+            list
+        } else {
+            emptyList()
         }
         var uncovered: Bounds? = null
         var covered = false
@@ -152,8 +153,9 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
             val part = Occlusion.visiblePart(shown, above)
             if (part == null) covered = true else if (part != shown) uncovered = part
         }
+        val scrollable = n.isScrollable
         // Lists offer forward / down only while there is more to see, so these say whether the list goes on.
-        val acts = if (n.isScrollable) n.actionList else emptyList()
+        val acts = if (scrollable) n.actionList else emptyList()
         val down = AccessibilityAction.ACTION_SCROLL_DOWN in acts
         val up = AccessibilityAction.ACTION_SCROLL_UP in acts
         val right = AccessibilityAction.ACTION_SCROLL_RIGHT in acts
@@ -172,7 +174,7 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
             clickable = n.isClickable,
             longClickable = n.isLongClickable,
             editable = n.isEditable,
-            scrollable = n.isScrollable,
+            scrollable = scrollable,
             checkable = n.isCheckable,
             checked = n.isChecked,
             enabled = n.isEnabled,
@@ -208,10 +210,9 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
         return findUniqueMoved(root, node, MAX_SEARCH_DEPTH)
     }
 
-    private fun boundsOf(n: AccessibilityNodeInfo): Bounds {
-        val r = Rect()
-        n.getBoundsInScreen(r)
-        return Bounds(r.left, r.top, r.right, r.bottom)
+    private fun boundsOf(n: AccessibilityNodeInfo, scratchRect: Rect): Bounds {
+        n.getBoundsInScreen(scratchRect)
+        return Bounds(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.bottom)
     }
 
     private fun matchesAtPath(live: AccessibilityNodeInfo, node: UiNode): Boolean =

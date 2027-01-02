@@ -419,7 +419,7 @@ class IgrisVoiceService : Service() {
 
         // 0. If a task is currently running, allow voice stop or mid-task steering!
         if (AppGraph.runner.running.value) {
-            if (STOP_COMMAND_REGEX.matches(clean.replace(Regex("[.!?]+$"), "").trim())) {
+            if (STOP_COMMAND_REGEX.matches(clean.replace(TRAILING_PUNCT_REGEX, "").trim())) {
                 AppGraph.runner.stop()
                 speak(tr("Stopped.", "중단했어요."))
                 return
@@ -668,6 +668,9 @@ class IgrisVoiceService : Service() {
             """^(?:stop|cancel|abort|never\s*mind|멈춰|중단|그만|취소)$""",
             RegexOption.IGNORE_CASE,
         )
+        private val TRAILING_PUNCT_REGEX = Regex("[.!?]+$")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val FIRST_SENTENCE_REGEX = Regex("""^(.+?[.!?])(?:\s|$)""")
 
         @Volatile
         private var activeInstance: IgrisVoiceService? = null
@@ -715,9 +718,9 @@ class IgrisVoiceService : Service() {
 
         /** Produces a short, instant 1-sentence confirmation safe for low-end TTS (<= 120 chars). */
         internal fun shortConfirmation(raw: String): String {
-            val plain = ReadAloud.plain(raw).replace(Regex("\\s+"), " ").trim()
+            val plain = ReadAloud.plain(raw).replace(WHITESPACE_REGEX, " ").trim()
             if (plain.isEmpty()) return "Done"
-            val firstSentence = Regex("""^(.+?[.!?])(?:\s|$)""").find(plain)?.groupValues?.get(1) ?: plain
+            val firstSentence = FIRST_SENTENCE_REGEX.find(plain)?.groupValues?.get(1) ?: plain
             return if (firstSentence.length <= MAX_SPOKEN_CHARS) {
                 firstSentence
             } else {

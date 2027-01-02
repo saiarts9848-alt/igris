@@ -273,8 +273,9 @@ object TreeCompressor {
     }
 
     private val SURFACE_SUFFIXES = listOf("SurfaceView", "TextureView", "VideoView", "PlayerView")
+    private val WHITESPACE = Regex("\\s+")
 
-    private fun normalize(raw: String): String = raw.replace(Regex("\\s+"), " ").trim().replace('"', '\'')
+    private fun normalize(raw: String): String = raw.replace(WHITESPACE, " ").trim().replace('"', '\'')
 
     /** Cuts to [maxLabel] chars ending in "...", never splitting a surrogate pair. */
     private fun truncate(t: String, maxLabel: Int = MAX_LABEL): String {

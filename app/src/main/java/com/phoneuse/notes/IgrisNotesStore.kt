@@ -9,8 +9,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 @Serializable
@@ -74,7 +75,7 @@ class IgrisNotesStore(private val dir: File) {
         val all = listNotes()
         val clean = query.trim().lowercase()
         if (clean.isEmpty()) return all
-        val tokens = clean.split(Regex("\\s+")).filter { it.length >= 2 }.ifEmpty { listOf(clean) }
+        val tokens = clean.split(WHITESPACE_REGEX).filter { it.length >= 2 }.ifEmpty { listOf(clean) }
         return all.mapNotNull { note ->
             val score = scoreNote(note, clean, tokens)
             if (score > 0) note to score else null
@@ -130,7 +131,7 @@ class IgrisNotesStore(private val dir: File) {
     }
 
     private fun toMarkdown(note: IgrisNote): String = buildString {
-        val date = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(note.createdAtMs))
+        val date = NOTE_DATE_FMT.format(Instant.ofEpochMilli(note.createdAtMs).atZone(ZoneId.systemDefault()))
         appendLine("# ${note.title}")
         appendLine()
         appendLine("- **Topic:** ${note.topic}")
@@ -153,10 +154,14 @@ class IgrisNotesStore(private val dir: File) {
     companion object {
         private const val TAG = "IgrisNotes"
         const val DIR_NAME = "igris_notes"
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val SLUG_REGEX = Regex("[^a-z0-9]+")
+        private val SAFE_ID_REGEX = Regex("[^a-zA-Z0-9_-]")
+        private val NOTE_DATE_FMT: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
 
         fun buildId(topic: String, createdAtMs: Long): String {
             val slug = topic.lowercase()
-                .replace(Regex("[^a-z0-9]+"), "-")
+                .replace(SLUG_REGEX, "-")
                 .trim('-')
                 .take(32)
                 .ifEmpty { "note" }
@@ -164,7 +169,7 @@ class IgrisNotesStore(private val dir: File) {
         }
 
         private fun sanitizeId(raw: String): String =
-            raw.trim().replace(Regex("[^a-zA-Z0-9_-]"), "_")
+            raw.trim().replace(SAFE_ID_REGEX, "_")
 
         private fun logI(msg: String) {
             runCatching { Log.i(TAG, msg) }

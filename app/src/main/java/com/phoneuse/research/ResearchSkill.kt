@@ -118,13 +118,22 @@ object ResearchSkill {
         """\b(?:please|research|verify|check\s+facts?(?:\s+(?:on|about))?|using\s+trusted\s+sources?|from\s+trusted\s+sources?|trusted\s+sources?|and\s+make\s+(?:a\s+)?notes?|make\s+(?:a\s+)?notes?(?:\s+(?:on|about))?|and\s+save\s+(?:a\s+)?note|save\s+(?:a\s+)?note(?:\s+(?:on|about))?)\b""",
         RegexOption.IGNORE_CASE,
     )
+    private val TRAILING_PUNCT_REGEX = Regex("[.!?]+$")
+    private val LEADING_PREP_REGEX = Regex("""^\s*(?:on|about|for)\s+""", RegexOption.IGNORE_CASE)
+    private val WHITESPACE_REGEX = Regex("""\s+""")
+    private val ARXIV_ENTRY_REGEX = Regex("""<entry>(.*?)</entry>""", RegexOption.DOT_MATCHES_ALL)
+    private val ARXIV_TITLE_REGEX = Regex("""<title>(.*?)</title>""", RegexOption.DOT_MATCHES_ALL)
+    private val ARXIV_SUMMARY_REGEX = Regex("""<summary>(.*?)</summary>""", RegexOption.DOT_MATCHES_ALL)
+    private val ARXIV_ID_REGEX = Regex("""<id>(.*?)</id>""", RegexOption.DOT_MATCHES_ALL)
+    private val MD_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
+    private val SYMBOL_REGEX = Regex("[*_`#~|<>\\[\\]{}]")
 
     /** Returns true when [raw] should be intercepted in Lane 1 by [ResearchSkill]. */
     fun matches(raw: String): Boolean = parseIntent(raw) != null
 
     /** Parses a voice or chat command into a [ResearchIntent], or null if not a research/notes/compare intent. */
     fun parseIntent(raw: String): ResearchIntent? {
-        val clean = raw.trim().replace(Regex("[.!?]+$"), "").trim()
+        val clean = raw.trim().replace(TRAILING_PUNCT_REGEX, "").trim()
         if (clean.isEmpty()) return null
 
         READ_NOTES_REGEX.matchEntire(clean)?.let { m ->
@@ -168,8 +177,8 @@ object ResearchSkill {
             val saveNote = SAVE_NOTE_TRIGGER_REGEX.containsMatchIn(clean)
             val withoutUrls = URL_REGEX.replace(clean, " ")
             val topic = STRIP_FILLER_REGEX.replace(withoutUrls, " ")
-                .replace(Regex("""^\s*(?:on|about|for)\s+""", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("""\s+"""), " ")
+                .replace(LEADING_PREP_REGEX, "")
+                .replace(WHITESPACE_REGEX, " ")
                 .trim()
                 .ifEmpty { clean }
             return ResearchIntent.Research(topic = topic, urls = urls, saveNote = saveNote)
@@ -518,21 +527,16 @@ object ResearchSkill {
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
                 val xml = resp.body?.string() ?: return@use null
-                val entryRegex = Regex("""<entry>(.*?)</entry>""", RegexOption.DOT_MATCHES_ALL)
-                val titleRegex = Regex("""<title>(.*?)</title>""", RegexOption.DOT_MATCHES_ALL)
-                val summaryRegex = Regex("""<summary>(.*?)</summary>""", RegexOption.DOT_MATCHES_ALL)
-                val idRegex = Regex("""<id>(.*?)</id>""", RegexOption.DOT_MATCHES_ALL)
-
-                val entries = entryRegex.findAll(xml).take(2).toList()
+                val entries = ARXIV_ENTRY_REGEX.findAll(xml).take(2).toList()
                 if (entries.isEmpty()) return@use null
                 var firstUrl = "https://arxiv.org"
                 val combined = entries.mapIndexed { idx, match ->
                     val block = match.groupValues[1]
                     if (idx == 0) {
-                        idRegex.find(block)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { firstUrl = it }
+                        ARXIV_ID_REGEX.find(block)?.groupValues?.get(1)?.trim()?.takeIf { it.isNotEmpty() }?.let { firstUrl = it }
                     }
-                    val t = titleRegex.find(block)?.groupValues?.get(1)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
-                    val s = summaryRegex.find(block)?.groupValues?.get(1)?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+                    val t = ARXIV_TITLE_REGEX.find(block)?.groupValues?.get(1)?.replace(WHITESPACE_REGEX, " ")?.trim().orEmpty()
+                    val s = ARXIV_SUMMARY_REGEX.find(block)?.groupValues?.get(1)?.replace(WHITESPACE_REGEX, " ")?.trim().orEmpty()
                     "$t: $s"
                 }.joinToString(" | ").take(MAX_SNIPPET_CHARS)
                 if (combined.isBlank()) null else SourceSnippet("arXiv", firstUrl, combined)
@@ -551,7 +555,7 @@ object ResearchSkill {
         return runCatching {
             http.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return@use null
-                val text = resp.body?.string()?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+                val text = resp.body?.string()?.replace(WHITESPACE_REGEX, " ")?.trim().orEmpty()
                 if (text.isEmpty()) return@use null
                 val host = targetUrl.toHttpUrlOrNull()?.host ?: "Trusted Source"
                 SourceSnippet(host, targetUrl, text.take(MAX_SNIPPET_CHARS))
@@ -615,10 +619,10 @@ object ResearchSkill {
     }
 
     internal fun sanitizeForSpeech(raw: String): String = raw
-        .replace(Regex("""\[([^\]]+)\]\([^)]+\)"""), "$1")
-        .replace(Regex("""https?://\S+"""), "")
-        .replace(Regex("[*_`#~|<>\\[\\]{}]"), " ")
-        .replace(Regex("\\s+"), " ")
+        .replace(MD_LINK_REGEX, "$1")
+        .replace(URL_REGEX, "")
+        .replace(SYMBOL_REGEX, " ")
+        .replace(WHITESPACE_REGEX, " ")
         .trim()
 
     private fun logI(msg: String) {

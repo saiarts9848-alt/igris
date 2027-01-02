@@ -34,10 +34,10 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneOffset
+import java.time.format.DateTimeFormatter
 import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -74,6 +74,11 @@ class IgrisSpeechPlayer(
 
     init {
         scope.launch(Dispatchers.IO) {
+            runCatching {
+                context.cacheDir.listFiles { _, name ->
+                    (name.startsWith("igris_neural_") || name.startsWith("igris_tts_")) && name.endsWith(".mp3")
+                }?.forEach { it.delete() }
+            }
             val hasEngine = runCatching {
                 context.packageManager.queryIntentServices(Intent("android.intent.action.TTS_SERVICE"), 0).isNotEmpty()
             }.getOrDefault(false)
@@ -392,13 +397,21 @@ class IgrisSpeechPlayer(
         private const val MOBILE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 11; Moto G (5) Plus) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
+        private val MD_LINK_REGEX = Regex("""\[([^\]]+)\]\([^)]+\)""")
+        private val URL_REGEX = Regex("""https?://\S+""")
+        private val SYMBOL_REGEX = Regex("[*_`#~|<>\\[\\]{}]")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+        private val EDGE_TIME_FMT: DateTimeFormatter = DateTimeFormatter
+            .ofPattern("EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", Locale.US)
+            .withZone(ZoneOffset.UTC)
+
         /** Strips markdown, URLs, and raw symbols so Igris speaks like natural conversation. */
         internal fun cleanForSpeech(raw: String): String {
             return ReadAloud.plain(raw)
-                .replace(Regex("""\[([^\]]+)\]\([^)]+\)"""), "$1")
-                .replace(Regex("""https?://\S+"""), "")
-                .replace(Regex("[*_`#~|<>\\[\\]{}]"), " ")
-                .replace(Regex("\\s+"), " ")
+                .replace(MD_LINK_REGEX, "$1")
+                .replace(URL_REGEX, "")
+                .replace(SYMBOL_REGEX, " ")
+                .replace(WHITESPACE_REGEX, " ")
                 .trim()
         }
 
@@ -415,14 +428,10 @@ class IgrisSpeechPlayer(
                 "</voice></speak>"
         }
 
-        private fun isoTimestamp(): String {
-            val fmt = SimpleDateFormat("EEE MMM dd yyyy HH:mm:ss 'GMT+0000 (Coordinated Universal Time)'", Locale.US)
-            fmt.timeZone = TimeZone.getTimeZone("UTC")
-            return fmt.format(Date())
-        }
+        private fun isoTimestamp(): String = EDGE_TIME_FMT.format(Instant.now())
 
         internal fun chunkForTts(text: String, maxChars: Int = MAX_CHUNK_CHARS): List<String> {
-            val clean = text.replace(Regex("\\s+"), " ").trim()
+            val clean = text.replace(WHITESPACE_REGEX, " ").trim()
             if (clean.isEmpty()) return emptyList()
             if (clean.length <= maxChars) return listOf(clean)
 
