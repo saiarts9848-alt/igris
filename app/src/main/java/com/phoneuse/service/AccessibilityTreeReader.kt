@@ -210,7 +210,7 @@ class AccessibilityTreeReader(private val service: PhoneUseAccessibilityService)
         return findUniqueMoved(root, node, MAX_SEARCH_DEPTH)
     }
 
-    private fun boundsOf(n: AccessibilityNodeInfo, scratchRect: Rect): Bounds {
+    private fun boundsOf(n: AccessibilityNodeInfo, scratchRect: Rect = Rect()): Bounds {
         n.getBoundsInScreen(scratchRect)
         return Bounds(scratchRect.left, scratchRect.top, scratchRect.right, scratchRect.bottom)
     }
