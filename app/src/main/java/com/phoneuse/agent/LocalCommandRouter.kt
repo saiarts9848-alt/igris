@@ -20,6 +20,7 @@ object LocalCommandRouter {
         data class Timer(val seconds: Int) : LocalAction
         data class SearchInApp(val packageName: String, val appLabel: String, val query: String) : LocalAction
         data class PlayInApp(val packageName: String, val query: String?, val fallbackUri: String? = null) : LocalAction
+        data class Navigation(val action: GlobalAction) : LocalAction
         data class Research(val rawCommand: String) : LocalAction
     }
 
