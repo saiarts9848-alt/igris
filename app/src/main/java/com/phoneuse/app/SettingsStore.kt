@@ -40,6 +40,9 @@ enum class FontSize(val scale: Float) { DEFAULT(1f), LARGE(1.15f), LARGEST(1.3f)
 /** Settings "음성으로 말하기": the speech recognizer's language; [tag] null = the system's. */
 enum class VoiceLanguage(val tag: String?) { KOREAN("ko-KR"), ENGLISH("en-US"), SYSTEM(null) }
 
+/** Voice synthesis / cloning backend for spoken replies. */
+enum class VoiceEngineMode { GEMINI_HUMAN, ELEVENLABS_CLONE, CUSTOM_CLONE_SERVER, SYSTEM_TTS }
+
 /**
  * Settings "방해하지 않는 시간": minutes of the day; the span may cross midnight (23:00–07:00).
  * While inside it, OpenPhoneUse's own notifications arrive silently.
@@ -248,6 +251,31 @@ class SettingsStore internal constructor(
 
     /** Settings "고급 › 실험 기능 › Gemini Live (실험)": shows Gemini Live in the chat's ⋯ menu; on by default. */
     val geminiLive: Flow<Boolean> = store.data.map { it[GEMINI_LIVE] ?: true }
+
+    /** Human voice / voice cloning engine; defaults to Gemini Human Voice (falls back to system TTS if offline). */
+    val voiceEngineMode: Flow<VoiceEngineMode> = store.data.map { prefs -> enumOf(prefs[VOICE_ENGINE_MODE], VoiceEngineMode.GEMINI_HUMAN) }
+
+    /** Selected Gemini human voice name (used by both Gemini TTS and Gemini Live). */
+    val geminiVoiceName: Flow<String> = store.data.map { prefs ->
+        prefs[GEMINI_VOICE_NAME]?.takeIf { it in GEMINI_HUMAN_VOICES } ?: DEFAULT_GEMINI_VOICE
+    }
+
+    /** ElevenLabs API key for Instant Voice Cloning & TTS (encrypted in SecretBox). */
+    val elevenLabsApiKey: Flow<String> = store.data.map { prefs ->
+        prefs[secretKey(KEY_ELEVENLABS)]?.let { openSecret(it) } ?: ""
+    }
+
+    /** Active cloned voice ID (ElevenLabs voice_id or local clone id). */
+    val clonedVoiceId: Flow<String> = store.data.map { it[CLONED_VOICE_ID] ?: "" }
+
+    /** Display name of the active cloned voice. */
+    val clonedVoiceName: Flow<String> = store.data.map { it[CLONED_VOICE_NAME] ?: "" }
+
+    /** Custom self-hosted voice cloning / TTS model server URL (e.g. XTTS-v2, F5-TTS, CosyVoice, OpenAI-compatible). */
+    val customTtsUrl: Flow<String> = store.data.map { it[CUSTOM_TTS_URL] ?: "" }
+
+    /** JSON list of saved cloned voice profiles. */
+    val clonedVoicesJson: Flow<String> = store.data.map { it[CLONED_VOICES_JSON] ?: "[]" }
 
     val notificationsAsked: Flow<Boolean> = store.data.map { it[NOTIF_ASKED] ?: false }
 
@@ -480,6 +508,39 @@ class SettingsStore internal constructor(
         store.edit { it[GEMINI_LIVE] = v }
     }
 
+    suspend fun setVoiceEngineMode(mode: VoiceEngineMode) {
+        store.edit { it[VOICE_ENGINE_MODE] = mode.name }
+    }
+
+    suspend fun setGeminiVoiceName(voice: String) {
+        if (voice !in GEMINI_HUMAN_VOICES) return
+        store.edit { it[GEMINI_VOICE_NAME] = voice }
+    }
+
+    suspend fun setElevenLabsApiKey(v: String) {
+        val trimmed = v.trim()
+        val sealed = if (trimmed.isEmpty()) null else sealSecret(trimmed)
+        store.edit { prefs ->
+            if (sealed == null) prefs.remove(secretKey(KEY_ELEVENLABS))
+            else prefs[secretKey(KEY_ELEVENLABS)] = sealed
+        }
+    }
+
+    suspend fun setActiveClonedVoice(id: String, name: String) {
+        store.edit {
+            it[CLONED_VOICE_ID] = id
+            it[CLONED_VOICE_NAME] = name
+        }
+    }
+
+    suspend fun setCustomTtsUrl(url: String) {
+        store.edit { it[CUSTOM_TTS_URL] = url.trim() }
+    }
+
+    suspend fun setClonedVoicesJson(json: String) {
+        store.edit { it[CLONED_VOICES_JSON] = json }
+    }
+
     // Keystore AES-GCM is a Binder call (keystore2 / StrongBox): never on the caller's thread, which may be Main.
     private suspend fun openSecret(sealed: String): String? = withContext(Dispatchers.IO) { secrets.open(sealed) }
 
@@ -524,6 +585,9 @@ class SettingsStore internal constructor(
             }
         const val KEY_API = "api_key"
         const val KEY_GROQ = "groq_api_key"
+        const val KEY_ELEVENLABS = "elevenlabs_api_key"
+        const val DEFAULT_GEMINI_VOICE = "Aoede"
+        val GEMINI_HUMAN_VOICES = listOf("Aoede", "Kore", "Puck", "Charon", "Fenrir", "Zephyr", "Leda", "Orus", "Fola")
         const val DEFAULT_LIVE_MODEL = "gemini-live-1"
         val LIVE_MODELS = setOf("gemini-live-1", "gemini-4-live")
         /** Sign in with ChatGPT plan usage: the sign-in, each account's registration and this install's host id. */
@@ -590,6 +654,12 @@ class SettingsStore internal constructor(
         private val GEMINI_LIVE = booleanPreferencesKey("experimental_gemini_live")
         private val USE_GROQ_WHISPER = booleanPreferencesKey("use_groq_whisper")
         private val LIVE_MODEL = stringPreferencesKey("gemini_live_model")
+        private val VOICE_ENGINE_MODE = stringPreferencesKey("voice_engine_mode")
+        private val GEMINI_VOICE_NAME = stringPreferencesKey("gemini_voice_name")
+        private val CLONED_VOICE_ID = stringPreferencesKey("cloned_voice_id")
+        private val CLONED_VOICE_NAME = stringPreferencesKey("cloned_voice_name")
+        private val CUSTOM_TTS_URL = stringPreferencesKey("custom_tts_url")
+        private val CLONED_VOICES_JSON = stringPreferencesKey("cloned_voices_json")
 
         private inline fun <reified E : Enum<E>> enumOf(name: String?, default: E): E =
             name?.let { n -> enumValues<E>().firstOrNull { it.name == n } } ?: default

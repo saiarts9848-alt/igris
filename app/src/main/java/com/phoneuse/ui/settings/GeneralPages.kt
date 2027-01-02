@@ -1,7 +1,12 @@
 package com.phoneuse.ui.settings
 
+import android.Manifest
 import android.content.ClipboardManager
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -32,19 +37,26 @@ import androidx.compose.ui.unit.sp
 import com.phoneuse.BuildConfig
 import com.phoneuse.agent.AnswerLength
 import com.phoneuse.agent.Personalization
+import com.phoneuse.app.AppGraph
 import com.phoneuse.app.ControlSpeed
 import com.phoneuse.app.FontSize
 import com.phoneuse.app.QuietHours
 import com.phoneuse.app.SettingsStore
 import com.phoneuse.app.ThemeMode
+import com.phoneuse.app.VoiceEngineMode
 import com.phoneuse.i18n.tr
 import com.phoneuse.ui.chat.DeleteDialog
 import com.phoneuse.ui.theme.BodyText
+import com.phoneuse.ui.theme.ButtonKind
 import com.phoneuse.ui.theme.MonoStyle
+import com.phoneuse.ui.theme.PuButton
 import com.phoneuse.ui.theme.PuDialog
 import com.phoneuse.ui.theme.PuIcons
 import com.phoneuse.ui.theme.Segmented
 import com.phoneuse.ui.theme.pu
+import com.phoneuse.voice.ClonedVoice
+import com.phoneuse.voice.HumanTtsEngine
+import com.phoneuse.voice.VoiceCloner
 import kotlinx.coroutines.launch
 
 /** "맞춤 설정": how it talks to you and what it knows about you. Memory has its own tab. */
@@ -137,7 +149,7 @@ internal fun NotificationsPage(settings: SettingsStore, resumeTick: Int, onBack:
     }
     if (quietDialog) ChoiceDialog(
         tr("Quiet hours", "방해하지 않는 시간"), QUIET_OPTIONS.map { it to quietLabel(it) }, if (quiet.on) quiet else QUIET_OPTIONS.first(), { quietDialog = false },
-        note = tr("During this time, Igris notifications arrive without sound or vibration.", "이 시간에는 Igris 알림이 소리와 진동 없이 와요."),
+        note = tr("During this time, OpenPhoneUse notifications arrive without sound or vibration.", "이 시간에는 OpenPhoneUse 알림이 소리와 진동 없이 와요."),
     ) { v -> scope.launch { settings.setQuietHours(v) } }
 }
 
@@ -148,11 +160,31 @@ internal fun VoicePage(settings: SettingsStore, onBack: () -> Unit, modifier: Mo
     val voice by settings.voiceLanguage.collectAsState(SettingsStore.DEFAULT_VOICE_LANGUAGE)
     val dictationWait by settings.dictationWaitSeconds.collectAsState(SettingsStore.DEFAULT_DICTATION_WAIT_SECONDS)
     val voiceAutoSend by settings.voiceAutoSend.collectAsState(true)
-    val readAloud by settings.readAloud.collectAsState(true)
+    val readAloud by settings.readAloud.collectAsState(false)
     val groqKey by settings.groqApiKey.collectAsState("")
     val useGroqWhisper by settings.useGroqWhisper.collectAsState(false)
+    val voiceEngine by settings.voiceEngineMode.collectAsState(VoiceEngineMode.GEMINI_HUMAN)
+    val geminiVoice by settings.geminiVoiceName.collectAsState(SettingsStore.DEFAULT_GEMINI_VOICE)
+    val elevenKey by settings.elevenLabsApiKey.collectAsState("")
+    val clonedVoiceName by settings.clonedVoiceName.collectAsState("")
+    val clonedVoicesJson by settings.clonedVoicesJson.collectAsState("[]")
+    val customTtsUrl by settings.customTtsUrl.collectAsState("")
+    val clonedVoices = remember(clonedVoicesJson) { VoiceCloner.parseClonedVoices(clonedVoicesJson) }
+    val context = LocalContext.current
     var choice by remember { mutableStateOf<Choice?>(null) }
     var groqKeyDialog by remember { mutableStateOf(false) }
+    var voiceEngineDialog by remember { mutableStateOf(false) }
+    var geminiVoiceDialog by remember { mutableStateOf(false) }
+    var cloneDialog by remember { mutableStateOf(false) }
+    var pickClonedDialog by remember { mutableStateOf(false) }
+    var elevenKeyDialog by remember { mutableStateOf(false) }
+    var customUrlDialog by remember { mutableStateOf(false) }
+    val engineLabels = listOf(
+        VoiceEngineMode.GEMINI_HUMAN to tr("Gemini Human Voice", "Gemini 사람 목소리"),
+        VoiceEngineMode.ELEVENLABS_CLONE to tr("Cloned Voice (ElevenLabs)", "복제된 목소리 (ElevenLabs)"),
+        VoiceEngineMode.CUSTOM_CLONE_SERVER to tr("Custom Voice Model Server", "커스텀 음성 모델 서버"),
+        VoiceEngineMode.SYSTEM_TTS to tr("System TTS (Offline)", "시스템 TTS (오프라인)"),
+    )
     SettingsPage(tr("Voice", "음성"), onBack, modifier) {
         Section(tr("Groq Whisper", "Groq Whisper"))
         Group {
@@ -182,7 +214,137 @@ internal fun VoicePage(settings: SettingsStore, onBack: () -> Unit, modifier: Mo
         Section(tr("It speaks", "읽어 주기"))
         Group {
             SwitchRow(PuIcons.Chat, tr("Read answers aloud", "답 소리 내어 읽기"), tr("Reads the answer when a task finishes", "작업이 끝나면 답을 읽어 줘요"), readAloud, first = true, anchor = "voice.readAloud") { v -> scope.launch { settings.setReadAloud(v) } }
+            NavRow(
+                PuIcons.Person,
+                tr("Voice engine", "음성 엔진"),
+                engineLabels.firstOrNull { it.first == voiceEngine }?.second ?: voiceEngine.name,
+                sub = tr("Human-like neural voice or cloned voice model", "사람 같은 자연스러운 음성 또는 복제된 목소리"),
+                onClick = { voiceEngineDialog = true },
+                anchor = "voice.engine",
+            )
+            NavRow(
+                PuIcons.Chat,
+                tr("Gemini human voice", "Gemini 사람 목소리"),
+                geminiVoice,
+                sub = tr("Used for Gemini TTS and Gemini Live", "Gemini TTS와 Gemini Live에 사용돼요"),
+                onClick = { geminiVoiceDialog = true },
+                anchor = "voice.geminiVoice",
+            )
+            NavRow(
+                PuIcons.Mic,
+                tr("Clone a voice", "목소리 복제하기"),
+                if (clonedVoices.isEmpty()) tr("Add", "추가") else "${clonedVoices.size}",
+                sub = tr("Record mic or pick any audio file to clone a voice", "마이크 녹음 또는 오디오 파일로 목소리를 복제해요"),
+                onClick = { cloneDialog = true },
+                anchor = "voice.clone",
+            )
+            if (clonedVoices.isNotEmpty()) {
+                NavRow(
+                    PuIcons.Person,
+                    tr("Active cloned voice", "사용 중인 복제 목소리"),
+                    clonedVoiceName.ifBlank { clonedVoices.first().name },
+                    onClick = { pickClonedDialog = true },
+                    anchor = "voice.activeClone",
+                )
+            }
+            if (voiceEngine == VoiceEngineMode.ELEVENLABS_CLONE) {
+                NavRow(
+                    PuIcons.Lock,
+                    tr("ElevenLabs API key", "ElevenLabs API 키"),
+                    if (elevenKey.isBlank()) tr("Not set", "설정 안 됨") else maskKey(elevenKey),
+                    onClick = { elevenKeyDialog = true },
+                    mono = elevenKey.isNotBlank(),
+                    anchor = "voice.elevenKey",
+                )
+            }
+            if (voiceEngine == VoiceEngineMode.CUSTOM_CLONE_SERVER) {
+                NavRow(
+                    PuIcons.Bolt,
+                    tr("Voice model server URL", "음성 모델 서버 URL"),
+                    customTtsUrl.ifBlank { tr("Not set", "설정 안 됨") },
+                    sub = tr("XTTS-v2, F5-TTS, CosyVoice, or OpenAI-compatible TTS URL", "XTTS-v2, F5-TTS, CosyVoice 또는 호환 TTS URL"),
+                    onClick = { customUrlDialog = true },
+                    anchor = "voice.customUrl",
+                )
+            }
+            NavRow(
+                PuIcons.Bolt,
+                tr("Test voice", "목소리 테스트"),
+                tr("Play", "재생"),
+                onClick = {
+                    HumanTtsEngine.speak(
+                        context,
+                        tr("Hello! This is Igris speaking with your human voice.", "안녕하세요! 설정된 사람 목소리로 말하는 Igris입니다."),
+                    ) { com.phoneuse.app.ReadAloud.speak(context, it) }
+                },
+                anchor = "voice.test",
+            )
         }
+    }
+    if (voiceEngineDialog) {
+        ChoiceDialog(tr("Voice engine", "음성 엔진"), engineLabels, voiceEngine, { voiceEngineDialog = false }) { mode ->
+            scope.launch { settings.setVoiceEngineMode(mode) }
+        }
+    }
+    if (geminiVoiceDialog) {
+        ChoiceDialog(
+            tr("Gemini human voice", "Gemini 사람 목소리"),
+            SettingsStore.GEMINI_HUMAN_VOICES.map { it to it },
+            geminiVoice,
+            { geminiVoiceDialog = false },
+        ) { v -> scope.launch { settings.setGeminiVoiceName(v) } }
+    }
+    if (pickClonedDialog && clonedVoices.isNotEmpty()) {
+        ChoiceDialog(
+            tr("Active cloned voice", "사용 중인 복제 목소리"),
+            clonedVoices.map { it.id to it.name },
+            clonedVoices.firstOrNull { it.name == clonedVoiceName }?.id ?: clonedVoices.first().id,
+            { pickClonedDialog = false },
+        ) { id ->
+            val picked = clonedVoices.firstOrNull { it.id == id } ?: return@ChoiceDialog
+            scope.launch { settings.setActiveClonedVoice(picked.id, picked.name) }
+        }
+    }
+    if (elevenKeyDialog) {
+        SimpleTextDialog(
+            title = tr("ElevenLabs API key", "ElevenLabs API 키"),
+            hint = "xi-…",
+            initial = "",
+            secret = true,
+            note = tr("Stored encrypted in Android Keystore for Instant Voice Cloning & TTS.", "즉시 목소리 복제와 TTS를 위해 Android Keystore에 암호화해 저장해요."),
+            onSave = { k -> scope.launch { settings.setElevenLabsApiKey(k) } },
+            onDismiss = { elevenKeyDialog = false },
+        )
+    }
+    if (customUrlDialog) {
+        SimpleTextDialog(
+            title = tr("Voice model server URL", "음성 모델 서버 URL"),
+            hint = "http://192.168.1.50:8000/tts",
+            initial = customTtsUrl,
+            secret = false,
+            note = tr("Endpoint accepting POST (text + optional speaker_wav) and returning WAV/PCM/MP3 audio.", "POST(text + 선택적 speaker_wav)를 받아 WAV/PCM/MP3 오디오를 반환하는 URL이에요."),
+            onSave = { u -> scope.launch { settings.setCustomTtsUrl(u) } },
+            onDismiss = { customUrlDialog = false },
+        )
+    }
+    if (cloneDialog) {
+        VoiceCloneDialog(
+            elevenLabsKey = elevenKey,
+            existingVoices = clonedVoices,
+            onCloned = { created ->
+                scope.launch {
+                    val updated = (clonedVoices.filterNot { it.id == created.id } + created)
+                    settings.setClonedVoicesJson(VoiceCloner.encodeClonedVoices(updated))
+                    settings.setActiveClonedVoice(created.id, created.name)
+                    if (created.engine == "ELEVENLABS_CLONE") {
+                        settings.setVoiceEngineMode(VoiceEngineMode.ELEVENLABS_CLONE)
+                    } else {
+                        settings.setVoiceEngineMode(VoiceEngineMode.CUSTOM_CLONE_SERVER)
+                    }
+                }
+            },
+            onDismiss = { cloneDialog = false },
+        )
     }
     if (groqKeyDialog) {
         GroqKeyDialog(
@@ -322,7 +484,7 @@ internal fun AdvancedPage(settings: SettingsStore, onBack: () -> Unit, modifier:
 @Composable
 internal fun AboutPage(onOpenLicenses: () -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
     SettingsPage(tr("About", "앱 정보"), onBack, modifier) {
-        Text("Igris", Modifier.fillMaxWidth().padding(top = 16.dp), fontSize = 20.sp, color = pu.text, textAlign = TextAlign.Center)
+        Text("OpenPhoneUse", Modifier.fillMaxWidth().padding(top = 16.dp), fontSize = 20.sp, color = pu.text, textAlign = TextAlign.Center)
         Text(tr("An open-source AI that uses your phone for you", "폰을 대신 써 주는 오픈소스 AI"), Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 10.dp), fontSize = 13.sp, color = pu.textSub, textAlign = TextAlign.Center)
         Group {
             SettingRow(PuIcons.Info, tr("Version", "버전"), anchor = "about.version") { ValueText(BuildConfig.VERSION_NAME, mono = true, chevron = false) }
@@ -447,5 +609,193 @@ internal fun AboutDialog(initial: String, onSave: (String) -> Unit, onDismiss: (
             Modifier.fillMaxWidth().padding(top = 8.dp, end = 4.dp),
             style = MonoStyle, fontSize = 12.5.sp, color = c.textSub, textAlign = TextAlign.End,
         )
+    }
+}
+
+@Composable
+private fun SimpleTextDialog(
+    title: String,
+    hint: String,
+    initial: String,
+    secret: Boolean,
+    note: String,
+    onSave: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    var draft by remember { mutableStateOf(initial) }
+    PuDialog(
+        title = title,
+        onDismiss = onDismiss,
+        confirm = tr("Save", "저장"),
+        onConfirm = {
+            onSave(draft.trim())
+            onDismiss()
+        },
+        confirmEnabled = draft.isNotBlank(),
+    ) {
+        BodyText(note, Modifier.padding(bottom = 10.dp), pu.textSub)
+        FieldBox(
+            value = draft,
+            onChange = { draft = it },
+            placeholder = hint,
+            label = title,
+            secret = secret,
+            fill = pu.sunken,
+        )
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+        ) {
+            ChipButton(tr("Paste", "붙여넣기"), {
+                val clip = context.getSystemService(ClipboardManager::class.java)?.primaryClip
+                clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()?.let { draft = it }
+            })
+            if (draft.isNotBlank()) {
+                ChipButton(tr("Clear", "지우기"), {
+                    onSave("")
+                    onDismiss()
+                })
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoiceCloneDialog(
+    elevenLabsKey: String,
+    existingVoices: List<ClonedVoice>,
+    onCloned: (ClonedVoice) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var name by remember { mutableStateOf("My Voice ${existingVoices.size + 1}") }
+    var recording by remember { mutableStateOf(false) }
+    var stopRequested by remember { mutableStateOf(false) }
+    var cloning by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("") }
+
+    fun processSample(file: java.io.File) {
+        cloning = true
+        scope.launch {
+            try {
+                val voice = if (elevenLabsKey.isNotBlank()) {
+                    status = tr("Cloning voice via ElevenLabs…", "ElevenLabs로 목소리 복제 중…")
+                    VoiceCloner.cloneWithElevenLabs(AppGraph.http, elevenLabsKey, name, file)
+                } else {
+                    status = tr("Saved voice sample for Custom Voice Server.", "커스텀 음성 서버용 샘플을 저장했어요.")
+                    ClonedVoice(
+                        id = "local_${System.currentTimeMillis()}",
+                        name = name.trim().ifBlank { "Cloned Voice" },
+                        engine = "CUSTOM_CLONE_SERVER",
+                        samplePath = file.absolutePath,
+                    )
+                }
+                onCloned(voice)
+                Toast.makeText(context, tr("Voice ready: ${voice.name}", "목소리 준비됨: ${voice.name}"), Toast.LENGTH_SHORT).show()
+                onDismiss()
+            } catch (e: Exception) {
+                status = e.message ?: tr("Clone failed", "복제에 실패했어요")
+            } finally {
+                cloning = false
+            }
+        }
+    }
+
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        cloning = true
+        status = tr("Importing audio…", "오디오 가져오는 중…")
+        scope.launch {
+            try {
+                val file = VoiceCloner.importSample(context, uri, name)
+                processSample(file)
+            } catch (e: Exception) {
+                cloning = false
+                status = e.message ?: tr("Import failed", "가져오기에 실패했어요")
+            }
+        }
+    }
+
+    fun startRecording() {
+        recording = true
+        stopRequested = false
+        status = tr("Recording… speak naturally for 5–12 seconds", "녹음 중… 5~12초 동안 자연스럽게 말해 주세요")
+        scope.launch {
+            try {
+                val file = VoiceCloner.recordSample(
+                    context = context,
+                    name = name,
+                    maxDurationMs = 12_000L,
+                    shouldStop = { stopRequested },
+                )
+                recording = false
+                processSample(file)
+            } catch (e: Exception) {
+                recording = false
+                status = e.message ?: tr("Recording failed", "녹음에 실패했어요")
+            }
+        }
+    }
+
+    val micPerm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) startRecording()
+        else status = tr("Microphone permission required", "마이크 권한이 필요해요")
+    }
+
+    PuDialog(
+        title = tr("Clone a voice", "목소리 복제하기"),
+        onDismiss = { if (!recording && !cloning) onDismiss() },
+        confirm = tr("Close", "닫기"),
+        onConfirm = { if (!recording && !cloning) onDismiss() },
+        confirmEnabled = !recording && !cloning,
+    ) {
+        BodyText(
+            if (elevenLabsKey.isNotBlank()) {
+                tr("Record a voice sample or pick any audio file (.wav, .mp3, .m4a). ElevenLabs will clone it.",
+                    "목소리 샘플을 녹음하거나 오디오 파일(.wav, .mp3, .m4a)을 선택하면 ElevenLabs로 복제해요.")
+            } else {
+                tr("Record or pick any audio sample to use with your Custom Voice Model Server (or add an ElevenLabs key for cloud cloning).",
+                    "커스텀 음성 모델 서버에서 사용할 오디오 샘플을 녹음하거나 선택하세요 (클라우드 복제는 ElevenLabs 키 입력).")
+            },
+            Modifier.padding(bottom = 10.dp),
+            pu.textSub,
+        )
+        FieldBox(
+            value = name,
+            onChange = { name = it.take(40) },
+            placeholder = tr("Voice name", "목소리 이름"),
+            label = tr("Voice name", "목소리 이름"),
+            fill = pu.sunken,
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            PuButton(
+                if (recording) tr("Stop & clone", "중지 및 복제") else tr("Record mic", "마이크 녹음"),
+                onClick = {
+                    if (recording) {
+                        stopRequested = true
+                    } else if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                        startRecording()
+                    } else {
+                        micPerm.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                Modifier.weight(1f),
+                enabled = !cloning,
+            )
+            PuButton(
+                tr("Pick audio", "파일 선택"),
+                onClick = { filePicker.launch(arrayOf("audio/*")) },
+                Modifier.weight(1f),
+                kind = ButtonKind.OUTLINE,
+                enabled = !recording && !cloning,
+            )
+        }
+        if (status.isNotBlank()) {
+            Spacer(Modifier.height(8.dp))
+            SmallBody(status)
+        }
     }
 }

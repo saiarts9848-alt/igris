@@ -176,9 +176,9 @@ class LiveScreenTest {
         assertTrue(openResult.startsWith("Dispatched"))
         assertTrue("launchApp(com.android.settings)" in device.calls)
 
-        // Frame uses 1280 maxEdge limits.
+        // Frame uses 720 maxEdge limits for fast SD625 streaming.
         live.frame {}
-        assertEquals(ImageLimits(maxEdge = 1280), device.limits.last())
+        assertEquals(ImageLimits(maxEdge = 720), device.limits.last())
 
         // None-risk tap executes directly without proposal dialog and emits visual + synthetic marker.
         val tapResult = live.perform(tap)

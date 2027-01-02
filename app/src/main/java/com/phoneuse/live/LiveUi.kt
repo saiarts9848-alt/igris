@@ -65,7 +65,7 @@ internal fun LiveDialog(close: () -> Unit) {
     val liveModel by remember { settings.liveModel }.collectAsState(LiveProtocol.DEFAULT_MODEL)
     val connected by PhoneUseAccessibilityService.connected.collectAsState()
     val busy by AppGraph.runner.running.collectAsState()
-    var control by remember { mutableStateOf(false) }
+    var control by remember { mutableStateOf(true) }
     var key by remember { mutableStateOf("") }
     var starting by remember { mutableStateOf(false) }
     fun start() {
@@ -110,13 +110,17 @@ internal fun LiveDialog(close: () -> Unit) {
                 when {
                     !connected -> PuButton(tr("Accessibility settings", "접근성 설정 열기"),
                         { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }, Modifier.fillMaxWidth())
-                    busy -> Text(tr("Finish the current task first.", "진행 중인 작업을 먼저 마쳐 주세요."), color = pu.textSub)
-                    else -> PuButton(tr("Share & start", "공유하고 시작"), {
-                        starting = true
-                        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
-                        else permission.launch(Manifest.permission.RECORD_AUDIO)
-                    }, Modifier.fillMaxWidth(), enabled = !starting &&
-                        (hasKey == true || (hasKey == false && key.isNotBlank())))
+                    else -> {
+                        if (busy) {
+                            Text(tr("A task is running — Live will run alongside it.", "작업이 실행 중이에요 — Live가 함께 실행돼요."), color = pu.accentText, fontSize = 13.sp)
+                        }
+                        PuButton(tr("Share & start", "공유하고 시작"), {
+                            starting = true
+                            if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) start()
+                            else permission.launch(Manifest.permission.RECORD_AUDIO)
+                        }, Modifier.fillMaxWidth(), enabled = !starting &&
+                            (hasKey == true || (hasKey == false && key.isNotBlank())))
+                    }
                 }
                 PuButton(tr("Cancel", "취소"), close, Modifier.fillMaxWidth(), kind = ButtonKind.OUTLINE)
             }

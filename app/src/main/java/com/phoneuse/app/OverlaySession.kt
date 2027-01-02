@@ -84,6 +84,7 @@ internal class OverlaySession(private val onStop: () -> Unit, private val onStee
     private fun tryShow(manager: OverlayManager, conversationId: Long, firstLine: String, attempt: Int): Boolean {
         overlay = manager // recorded first so release() undoes even a half-finished engage
         overlayGate = OverlayUserGate(manager)
+        manager.beginTask()
         manager.onStop = onStop
         manager.onSteer = onSteer
         manager.state.value = AgentUiState(AgentPhase.THINKING, listOf(firstLine), null)
@@ -146,9 +147,7 @@ internal class OverlaySession(private val onStop: () -> Unit, private val onStee
     fun releaseNow() {
         val manager = overlay ?: return
         guarded("setBlocking") { manager.setBlocking(false) }
-        guarded("hide") { manager.hide() }
-        manager.onStop = {}
-        manager.onSteer = { false }
+        guarded("hideTask") { manager.hideTask() }
         overlay = null
         overlayGate = null
     }

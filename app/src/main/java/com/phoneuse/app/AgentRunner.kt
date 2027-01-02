@@ -308,16 +308,32 @@ class AgentRunner(
         return true
     }
 
-    /** A Live service owns its job, but shares mutual exclusion and Stop with ordinary runs. */
+    private val liveLock = Any()
+    @Volatile private var liveJob: Job? = null
+    private val _liveRunning = MutableStateFlow(false)
+    val liveRunning: StateFlow<Boolean> = _liveRunning.asStateFlow()
+
+    /** A Live service owns its job and can run concurrently with agent tasks. */
     internal fun claimLive(live: Job): Boolean {
-        runSlot.claim {
-            _activeConversation.value = null
-            job = live
-            live
-        } ?: return false
-        live.invokeOnCompletion { runSlot.release(live) { job = null } }
+        synchronized(liveLock) {
+            if (liveJob?.isActive == true) return false
+            liveJob = live
+            _liveRunning.value = true
+        }
+        live.invokeOnCompletion {
+            synchronized(liveLock) {
+                if (liveJob === live) {
+                    liveJob = null
+                    _liveRunning.value = false
+                }
+            }
+        }
         ReadAloud.stop()
         return true
+    }
+
+    fun stopLive() {
+        liveJob?.cancel()
     }
 
     fun stop() {
@@ -861,10 +877,11 @@ class AgentRunner(
         _liveWebSearch.value = ReplyExtras.NONE
         // A run from the chat that operated another app brings the chat back, showing the reply.
         val usedDevice = e.deviceUsed && !uiVisible.value
-        val shouldReturn = ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome)
+        val liveActive = liveRunning.value
+        val shouldReturn = !liveActive && ReturnPolicy.shouldReturn(e.source, usedDevice, e.stayInApp, e.outcome)
         // Finish any open dictation before bringing another activity forward or reading the reply aloud.
         val last = e.overlay.release(if (e.cancelled || shouldReturn) 0 else RESULT_LINGER_MS, runJob)
-        if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE) {
+        if (id != null && answer != null && !e.cancelled && e.source != Source.ROUTINE && !liveActive) {
             guarded("read aloud") {
                 val spokenByService = com.phoneuse.voice.IgrisVoiceService.speakReply(answer)
                 if (!spokenByService && settings.readAloud.first()) {

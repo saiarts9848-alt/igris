@@ -106,6 +106,7 @@ class LiveService : Service() {
             val keys = settings.geminiKeys()
             check(keys.isNotEmpty())
             val liveModel = settings.liveModel.first()
+            val voiceName = settings.geminiVoiceName.first()
             val primaryKey = keys.first()
             launch {
                 while (access === PhoneUseAccessibilityService.instance && overlay === access.overlay && !overlay.isClosed) delay(200)
@@ -121,6 +122,8 @@ class LiveService : Service() {
                 unlocked = ::available,
                 covered = { withContext(Dispatchers.Main.immediate) { overlay.isInDock(it.x, it.y) } },
                 confirmEachStep = false,
+                onRunTask = { task -> AppGraph.runner.send(null, task, com.phoneuse.app.Source.APP) },
+                isTaskRunning = { AppGraph.runner.running.value },
             )
             val audio = LiveAudio()
             withContext(Dispatchers.Default) {
@@ -145,7 +148,7 @@ class LiveService : Service() {
                                     launch { audio.playback() }
                                     while (isActive) {
                                         screen.frame { send(LiveProtocol.media(it, true)) }
-                                        delay(1000)
+                                        delay(400)
                                     }
                                 }
                                 override fun play(pcm: ByteArray) = audio.enqueue(pcm)
@@ -160,6 +163,7 @@ class LiveService : Service() {
                                 override suspend fun perform(call: LiveCall) = screen.perform(call)
                             },
                             model = liveModel,
+                            voiceName = voiceName,
                         )
                         lastError = null
                         break
@@ -174,7 +178,7 @@ class LiveService : Service() {
         } finally {
             screenOffStopJob?.cancel()
             runCatching { unregisterReceiver(screenReceiver) }
-            overlay.hide()
+            overlay.hideLive()
         }
     }
 

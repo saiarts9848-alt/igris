@@ -142,14 +142,16 @@ class IgrisVoiceService : Service() {
         return START_NOT_STICKY
     }
 
-    /** Speaks a short confirmation using [IgrisSpeechPlayer] (system TTS or built-in MP3 player). */
+    /** Speaks a short confirmation using [HumanTtsEngine] with [IgrisSpeechPlayer] / [ReadAloud] fallback. */
     fun speak(rawText: String) {
         val concise = shortConfirmation(rawText)
         if (concise.isBlank()) return
         val spoken = maybeAppendBatteryHeadsUp(concise)
-        val player = speechPlayer
-        if (player == null || !player.speak(spoken, Locale.US)) {
-            ReadAloud.speak(applicationContext, spoken)
+        HumanTtsEngine.speak(applicationContext, spoken) { fallback ->
+            val player = speechPlayer
+            if (player == null || !player.speak(fallback, Locale.US)) {
+                ReadAloud.speak(applicationContext, fallback)
+            }
         }
     }
 

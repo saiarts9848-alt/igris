@@ -118,6 +118,8 @@ internal class LiveScreen(
     private val riskGate: UserGate = MANUAL_GATE,
     private val onTapVisual: (InputVisual) -> Unit = {},
     private val onSyntheticTouch: () -> Unit = {},
+    private val onRunTask: (String) -> Boolean = { false },
+    private val isTaskRunning: () -> Boolean = { false },
 ) {
     // The risk check can itself suspend for another capture. Recheck at the dispatch boundary too.
     @Volatile private var approved: ScreenSnapshot? = null
@@ -228,6 +230,7 @@ internal class LiveScreen(
             last = before
         }
         panel.status.value = when {
+            isTaskRunning() -> tr("Sharing · task running", "공유 중 · 작업 실행 중")
             !panel.control -> tr("Sharing · guide", "공유 중 · 안내")
             confirmEachStep -> tr("Sharing · ask to act", "공유 중 · 승인 후 조작")
             else -> tr("Sharing · live", "공유 중 · 실시간")
@@ -235,6 +238,14 @@ internal class LiveScreen(
     }
 
     suspend fun perform(call: LiveCall): String = actionMutex.withLock {
+        if (call.name == "run_task") {
+            if (!panel.control) return "Guide mode only."
+            val task = (call.args["task"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+                ?.takeIf { it.isNotEmpty() && it.length <= 500 } ?: return "Invalid task."
+            val started = onRunTask(task)
+            return if (started) "Task started: $task. Watch the screen as it runs."
+            else "Another task is already running."
+        }
         val stale = "Screen unavailable or changed. Wait for a fresh frame."
         val screen = last
         if (screen == null && call.name != "open_app") {
@@ -305,7 +316,7 @@ internal class LiveScreen(
     }
 
     companion object {
-        val LIVE_LIMITS = ImageLimits(maxEdge = 1280)
+        val LIVE_LIMITS = ImageLimits(maxEdge = 720)
         private const val DHASH_SIDE = 16
         private const val DHASH_UNCHANGED_MAX_BITS = 6
 

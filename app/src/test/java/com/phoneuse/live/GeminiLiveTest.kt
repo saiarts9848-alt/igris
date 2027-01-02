@@ -53,9 +53,9 @@ class GeminiLiveTest {
         val decls = setup.getValue("tools").jsonArray.single().jsonObject
             .getValue("functionDeclarations").jsonArray
             .associateBy { it.jsonObject.getValue("name").jsonPrimitive.content }
-        assertEquals(setOf("point", "tap", "type", "scroll", "swipe", "back", "home", "open_app"), decls.keys)
+        assertEquals(setOf("point", "tap", "type", "scroll", "swipe", "back", "home", "open_app", "run_task"), decls.keys)
         assertEquals("BLOCKING", decls.getValue("point").jsonObject.getValue("behavior").jsonPrimitive.content)
-        for (asyncTool in listOf("tap", "type", "scroll", "swipe", "back", "home", "open_app")) {
+        for (asyncTool in listOf("tap", "type", "scroll", "swipe", "back", "home", "open_app", "run_task")) {
             assertEquals("NON_BLOCKING", decls.getValue(asyncTool).jsonObject.getValue("behavior").jsonPrimitive.content)
         }
         val typeParams = decls.getValue("type").jsonObject.getValue("parameters").jsonObject

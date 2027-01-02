@@ -66,10 +66,16 @@ object ReadAloud {
         }
     }
 
-    /** Reads [text] (Markdown marks dropped) in [language] (a BCP-47 tag; null = the device language). */
+    /** Reads [text] (Markdown marks dropped) using the configured human/cloned voice, with system TTS fallback. */
     fun speak(context: Context, text: String, language: String? = null) {
         val plain = plain(text)
         if (plain.isBlank()) return
+        com.phoneuse.voice.HumanTtsEngine.speak(context, plain) { fallbackText ->
+            speakSystem(context, fallbackText, language)
+        }
+    }
+
+    private fun speakSystem(context: Context, plain: String, language: String? = null) {
         val locale = language?.let { Locale.forLanguageTag(it) } ?: Locale.getDefault()
         val app = context.applicationContext
         onMain {
@@ -103,6 +109,7 @@ object ReadAloud {
     }
 
     fun stop() {
+        com.phoneuse.voice.HumanTtsEngine.stop()
         com.phoneuse.voice.GeminiSpeechPlayer.stop { active -> _speaking.value = active }
         onMain {
             synchronized(this) {

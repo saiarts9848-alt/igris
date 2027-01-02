@@ -59,6 +59,7 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     private val focusClears = MutableStateFlow(0)
 
     var onStop: () -> Unit = {}
+    var onLiveStop: () -> Unit = {}
     var onSteer: (String) -> Boolean = { false }
     override var onCardResult: (id: Long, result: String) -> Boolean = { _, _ -> false }
     override var onClosed: () -> Unit = {}
@@ -114,14 +115,42 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     }
 
     @Volatile private var livePanel: LivePanel? = null
+    private var livePanelState by mutableStateOf<LivePanel?>(null)
+    private var taskActive by mutableStateOf(false)
 
     internal fun showLive(panel: LivePanel, stop: () -> Unit) {
-        check(!shown && !isClosed && Looper.myLooper() == Looper.getMainLooper())
+        check(!isClosed && Looper.myLooper() == Looper.getMainLooper())
         livePanel = panel
-        onStop = stop
-        onClosed = stop
-        setBlocking(false)
-        show()
+        livePanelState = panel
+        onLiveStop = stop
+        if (!shown) {
+            onClosed = stop
+            setBlocking(false)
+            show()
+        } else {
+            applyState()
+        }
+    }
+
+    internal fun hideLive() = onMain {
+        if (livePanel == null) return@onMain
+        livePanel = null
+        livePanelState = null
+        onLiveStop = {}
+        if (!taskActive) hide() else applyState()
+    }
+
+    internal fun beginTask() = onMain {
+        taskActive = true
+    }
+
+    internal fun hideTask() = onMain {
+        taskActive = false
+        blocking = false
+        state.value = AgentUiState()
+        onStop = {}
+        onSteer = { false }
+        if (livePanel == null) hide() else applyState()
     }
 
     /**
@@ -157,7 +186,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         val borderView = composeView {
             val s by state.collectAsState()
             val marks by touches.collectAsState()
-            if (live == null) BorderGlow(s.phase) else LiveMarker(live)
+            val live = livePanelState
+            if (live == null || taskActive) BorderGlow(s.phase)
+            if (live != null) LiveMarker(live)
             TouchMarks(marks)
         }
         wm.addView(borderView, gp)
@@ -179,8 +210,9 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
         val draft = PanelDraft()
         panelDraft = draft
         val dockView = composeView {
+            val live = livePanelState
             if (live != null) {
-                LiveDock(live, dockAtTop, stop = { onStop() }, focus = ::setInputFocusable) {
+                LiveDock(live, dockAtTop, stop = { onLiveStop() }, focus = ::setInputFocusable) {
                     dockAtTop = !dockAtTop
                     dp.gravity = dockGravity
                     applyState()
@@ -236,11 +268,14 @@ class OverlayManager(private val service: PhoneUseAccessibilityService) : Overla
     fun hide() = onMain {
         if (!shown) return@onMain
         shown = false
+        taskActive = false
         if (livePanel != null) {
             livePanel = null
+            livePanelState = null
             onClosed = {}
-            onStop = {}
+            onLiveStop = {}
         }
+        onStop = {}
         displayManager.unregisterDisplayListener(displayListener)
         for (v in listOfNotNull(dock, border, blocker)) runCatching { wm.removeView(v) }
         dock = null
