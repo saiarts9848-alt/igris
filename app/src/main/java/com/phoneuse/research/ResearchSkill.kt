@@ -370,10 +370,10 @@ object ResearchSkill {
                     "Single source only"
                 }
                 val instructions = """
-                    You are Igris, a concise voice research verifier.
-                    Respond STRICTLY in English (en-US), plain text only (no markdown bullets or asterisks).
-                    Write 2 to 3 clear spoken sentences summarizing facts confirmed by 2+ sources when available, and flag any contradictions.
-                    End with the exact 1-line trust badge: "$badge".
+                    You are Igris, a sharp, warm, charismatic voice assistant talking directly to the user.
+                    Respond STRICTLY in English (en-US), plain spoken text only (no markdown, URLs, bullets, or symbols).
+                    Use natural contractions (like I'm, here's, you're) and 1 to 2 short rhythmic sentences summarizing facts confirmed by 2+ sources, flagging any contradictions.
+                    End with: "$badge".
                 """.trimIndent()
                 val prompt = buildString {
                     appendLine("Topic: ${intent.topic}")
@@ -428,12 +428,12 @@ object ResearchSkill {
 
     private suspend fun callCompareLlm(llm: LlmCaller, prompt: String): String {
         val instructions = """
-            You are Igris, a concise voice comparison assistant.
-            Respond STRICTLY in English (en-US), plain text only (no markdown).
-            Speak in 3 short parts labeled: Matches: ... Differences: ... Verdict: ...
+            You are Igris, a sharp, warm, charismatic voice assistant talking directly to the user.
+            Respond STRICTLY in English (en-US), plain spoken text only (no markdown, URLs, or symbols).
+            Use natural contractions and speak in 3 short conversational parts: Matches: ... Differences: ... Verdict: ...
         """.trimIndent()
         val raw = runCatching { llm.complete(instructions, prompt) }
-            .getOrElse { "Unable to complete comparison right now." }
+            .getOrElse { "I couldn't finish comparing those right now." }
         return sanitizeForSpeech(raw)
     }
 
@@ -601,7 +601,9 @@ object ResearchSkill {
     }
 
     internal fun sanitizeForSpeech(raw: String): String = raw
-        .replace(Regex("[*_`#]+"), "")
+        .replace(Regex("""\[([^\]]+)\]\([^)]+\)"""), "$1")
+        .replace(Regex("""https?://\S+"""), "")
+        .replace(Regex("[*_`#~|<>\\[\\]{}]"), " ")
         .replace(Regex("\\s+"), " ")
         .trim()
 

@@ -66,6 +66,8 @@ class IgrisVoiceService : Service() {
 
     @Volatile private var speechPlayer: IgrisSpeechPlayer? = null
     @Volatile private var wakeEngine: WakeGrammarEngine? = null
+    @Volatile private var cachedApps: List<com.phoneuse.agent.AppInfo> = emptyList()
+    @Volatile private var cachedAppsAtMs: Long = 0L
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -188,6 +190,7 @@ class IgrisVoiceService : Service() {
         val speechBuf = ByteArrayOutputStream()
         var vadHangover = 0
         var inSpeech = false
+        var lastVoiceMs = 0L
         var awaitingCommand = false
         var commandDeadlineMs = 0L
 
@@ -239,19 +242,23 @@ class IgrisVoiceService : Service() {
                     delay(20)
                     continue
                 }
+                val now = System.currentTimeMillis()
                 val rms = computeRms(buffer, read)
                 val isVoice = rms >= VAD_RMS_THRESHOLD
 
                 if (isVoice) {
                     vadHangover = VAD_HANGOVER_FRAMES
                     inSpeech = true
+                    lastVoiceMs = now
                 } else if (vadHangover > 0) {
                     vadHangover--
                 }
+                val silenceExpired = inSpeech && (now - lastVoiceMs >= SILENCE_DISPATCH_MS)
 
                 // 1. Offline Vosk small-grammar path when available on device.
                 if (engine != null && (inSpeech || vadHangover > 0)) {
                     val resultText = engine.acceptPcm(buffer, read)
+                        ?: if (silenceExpired) engine.flushResult() else null
                     if (!resultText.isNullOrBlank()) {
                         val parsed = parseWakeUtterance(resultText)
                         if (parsed != null) {
@@ -263,7 +270,7 @@ class IgrisVoiceService : Service() {
                                     com.phoneuse.overlay.FloatingVoiceButton.setListening(false)
                                 }
                             } else {
-                                speak("Yes?")
+                                speak("Yeah, I'm listening.")
                                 awaitingCommand = true
                                 commandDeadlineMs = System.currentTimeMillis() + COMMAND_WINDOW_MS
                                 com.phoneuse.overlay.FloatingVoiceButton.setListening(true)
@@ -284,11 +291,15 @@ class IgrisVoiceService : Service() {
                             vadHangover = 0
                             continue
                         }
+                    } else if (silenceExpired) {
+                        speechBuf.reset()
+                        inSpeech = false
+                        vadHangover = 0
                     }
                 }
 
                 // 2. VAD-gated PCM capture for wake/command fallback (when Vosk model is absent).
-                if (inSpeech || vadHangover > 0) {
+                if ((inSpeech && !silenceExpired) || (vadHangover > 0 && !silenceExpired)) {
                     speechBuf.write(buffer, 0, read)
                     if (speechBuf.size() >= MAX_UTTERANCE_BYTES) {
                         val pcm = speechBuf.toByteArray()
@@ -305,6 +316,7 @@ class IgrisVoiceService : Service() {
                     val pcm = speechBuf.toByteArray()
                     speechBuf.reset()
                     inSpeech = false
+                    vadHangover = 0
                     if (engine == null && pcm.size >= MIN_UTTERANCE_BYTES) {
                         val triggered = handleAudioUtterance(pcm, awaitingCommand)
                         awaitingCommand = triggered.awaitingNextCommand
@@ -411,7 +423,7 @@ class IgrisVoiceService : Service() {
             }
             return
         }
-        val apps = if (controller != null) runCatching { controller.installedApps() }.getOrDefault(emptyList()) else emptyList()
+        val apps = appsFor(controller)
         val route = LocalCommandRouter.tryRoute(clean, apps)
         if (route != null && controller != null) {
             val ok = executeLocalRoute(controller, route)
@@ -431,6 +443,19 @@ class IgrisVoiceService : Service() {
         }
     }
 
+    private suspend fun appsFor(controller: com.phoneuse.agent.DeviceController?): List<com.phoneuse.agent.AppInfo> {
+        if (controller == null) return emptyList()
+        val now = System.currentTimeMillis()
+        val existing = cachedApps
+        if (existing.isNotEmpty() && now - cachedAppsAtMs < APPS_CACHE_TTL_MS) return existing
+        val fresh = runCatching { controller.installedApps() }.getOrDefault(emptyList())
+        if (fresh.isNotEmpty()) {
+            cachedApps = fresh
+            cachedAppsAtMs = now
+        }
+        return fresh
+    }
+
     private suspend fun executeLocalRoute(
         controller: com.phoneuse.agent.DeviceController,
         route: LocalCommandRouter.LocalRoute,
@@ -446,6 +471,9 @@ class IgrisVoiceService : Service() {
             }
             is LocalCommandRouter.LocalAction.PlayInApp -> {
                 controller.playMediaInApp(action.packageName, action.query, action.fallbackUri)
+            }
+            is LocalCommandRouter.LocalAction.Navigation -> {
+                controller.globalAction(action.action)
             }
             else -> {
                 val executor = ToolExecutor(controller, DENY_GATE, appContext = this)
@@ -506,6 +534,7 @@ class IgrisVoiceService : Service() {
     /** Optional offline Vosk grammar recognizer interface (loaded via reflection only when present on device). */
     internal interface WakeGrammarEngine {
         fun acceptPcm(pcm: ByteArray, length: Int): String?
+        fun flushResult(): String? = null
         fun close()
     }
 
@@ -514,6 +543,7 @@ class IgrisVoiceService : Service() {
         private val recognizer: Any,
         private val acceptMethod: java.lang.reflect.Method,
         private val resultMethod: java.lang.reflect.Method,
+        private val finalResultMethod: java.lang.reflect.Method,
         private val closeRecognizer: java.lang.reflect.Method,
         private val closeModel: java.lang.reflect.Method,
     ) : WakeGrammarEngine {
@@ -522,12 +552,19 @@ class IgrisVoiceService : Service() {
             val ended = runCatching { acceptMethod.invoke(recognizer, chunk, chunk.size) as? Boolean }.getOrDefault(false)
             if (ended != true) return null
             val rawJson = runCatching { resultMethod.invoke(recognizer) as? String }.getOrNull() ?: return null
-            return runCatching {
-                (json.parseToJsonElement(rawJson) as? JsonObject)
-                    ?.get("text")
-                    ?.let { (it as? JsonPrimitive)?.contentOrNull }
-            }.getOrNull()?.takeIf { it.isNotBlank() }
+            return parseVoskText(rawJson)
         }
+
+        override fun flushResult(): String? {
+            val rawJson = runCatching { finalResultMethod.invoke(recognizer) as? String }.getOrNull() ?: return null
+            return parseVoskText(rawJson)
+        }
+
+        private fun parseVoskText(rawJson: String): String? = runCatching {
+            (json.parseToJsonElement(rawJson) as? JsonObject)
+                ?.get("text")
+                ?.let { (it as? JsonPrimitive)?.contentOrNull }
+        }.getOrNull()?.takeIf { it.isNotBlank() }
 
         override fun close() {
             runCatching { closeRecognizer.invoke(recognizer) }
@@ -550,6 +587,7 @@ class IgrisVoiceService : Service() {
                         recognizer = rec,
                         acceptMethod = recClass.getMethod("acceptWaveForm", ByteArray::class.java, Int::class.javaPrimitiveType),
                         resultMethod = recClass.getMethod("getResult"),
+                        finalResultMethod = recClass.getMethod("getFinalResult"),
                         closeRecognizer = recClass.getMethod("close"),
                         closeModel = modelClass.getMethod("close"),
                     )
@@ -573,6 +611,8 @@ class IgrisVoiceService : Service() {
         const val MAX_UTTERANCE_BYTES = SAMPLE_RATE * 2 * 8 // 8 s max
         const val VAD_RMS_THRESHOLD = 450.0
         const val VAD_HANGOVER_FRAMES = 5
+        const val SILENCE_DISPATCH_MS = 700L
+        const val APPS_CACHE_TTL_MS = 30_000L
         const val COMMAND_WINDOW_MS = 6_000L
         const val SCREEN_OFF_STOP_MS = 30_000L
         const val MAX_SPOKEN_CHARS = 120

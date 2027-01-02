@@ -166,6 +166,8 @@ object LocalCommandRouter {
     private val TIMER_EN = Regex("""^(?:set\s+(?:a\s+)?timer(?:\s+for)?|timer(?:\s+for)?)\s+(\d+)\s*(s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$""", RegexOption.IGNORE_CASE)
     private val TIMER_KO = Regex("""^(\d+)\s*(초|분|시간)\s*타이머(?:\s*(?:설정|맞춰줘|시작|해줘))?$""")
     private val ALARM_EN = Regex("""^(?:set\s+(?:an\s+)?alarm(?:\s+for)?|alarm(?:\s+for)?)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$""", RegexOption.IGNORE_CASE)
+    private val NAV_HOME_REGEX = Regex("""^(?:go\s+home|home|close\s+(?:this\s+|current\s+)?app|홈|홈으로|앱\s*닫아줘)$""", RegexOption.IGNORE_CASE)
+    private val NAV_BACK_REGEX = Regex("""^(?:go\s+back|back|뒤로|뒤로\s*가)$""", RegexOption.IGNORE_CASE)
 
     @Volatile private var cachedAppsRef: List<AppInfo>? = null
     @Volatile private var cachedLabelMap: Map<String, AppInfo> = emptyMap()
@@ -216,17 +218,33 @@ object LocalCommandRouter {
         }
         if (text.length > 160) return null
 
+        // 0. Instant navigation (home, close app, back)
+        if (NAV_HOME_REGEX.matches(text)) {
+            return LocalRoute(
+                summary = tr("All set, back home.", "홈으로 이동했어요."),
+                stayInApp = false,
+                action = LocalAction.Navigation(GlobalAction.HOME),
+            )
+        }
+        if (NAV_BACK_REGEX.matches(text)) {
+            return LocalRoute(
+                summary = tr("Got it, going back.", "뒤로 갔어요."),
+                stayInApp = false,
+                action = LocalAction.Navigation(GlobalAction.BACK),
+            )
+        }
+
         // 1. Flashlight
         if (FLASHLIGHT_ON.matches(text)) {
             return LocalRoute(
-                summary = tr("Flashlight turned on.", "손전등을 켰어요."),
+                summary = tr("Got it, flashlight is on.", "손전등을 켰어요."),
                 stayInApp = false,
                 action = LocalAction.Flashlight(on = true),
             )
         }
         if (FLASHLIGHT_OFF.matches(text)) {
             return LocalRoute(
-                summary = tr("Flashlight turned off.", "손전등을 껐어요."),
+                summary = tr("All set, flashlight is off.", "손전등을 껐어요."),
                 stayInApp = false,
                 action = LocalAction.Flashlight(on = false),
             )
@@ -424,7 +442,7 @@ object LocalCommandRouter {
             if (!packageInstalled(app.packageName)) return null
             return LocalRoute(
                 packageName = app.packageName,
-                summary = tr("Opened ${app.label}.", "${app.label} 앱을 열었어요."),
+                summary = tr("All set, ${app.label} is open.", "${app.label} 앱을 열었어요."),
                 stayInApp = true,
                 action = LocalAction.OpenApp(app.packageName),
             )

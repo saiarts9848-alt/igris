@@ -120,6 +120,7 @@ class LiveService : Service() {
                 panel = panel,
                 unlocked = ::available,
                 covered = { withContext(Dispatchers.Main.immediate) { overlay.isInDock(it.x, it.y) } },
+                confirmEachStep = false,
             )
             val audio = LiveAudio()
             withContext(Dispatchers.Default) {

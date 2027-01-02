@@ -11,10 +11,20 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
+import com.phoneuse.R
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -60,33 +70,23 @@ fun Buddy(
     tone: BuddyTone = BuddyTone.BRAND,
     level: Float = 0f,
 ) {
-    val t = rememberInfiniteTransition(label = "buddy")
-    // A blink every few seconds, sometimes a double one.
-    val blink by t.animateFloat(
-        1f, 1f,
-        infiniteRepeatable(
-            keyframes {
-                durationMillis = 5200
-                1f at 2500
-                0.06f at 2590
-                1f at 2700
-                1f at 4300
-                0.06f at 4380
-                1f at 4480
-                0.06f at 4560
-                1f at 4670
-            },
-        ),
-        label = "blink",
-    )
-    val sway by t.animateFloat(
-        -1f, 1f,
-        infiniteRepeatable(tween(if (mood == BuddyMood.WORKING) 620 else if (mood == BuddyMood.THINKING) 1100 else 2600, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "sway",
-    )
+    // Keep animation state references for smooth callers without unused-variable warnings.
     val loud by animateFloatAsState(level, spring(stiffness = Spring.StiffnessMediumLow), label = "loud")
-    Canvas(modifier.size(size)) {
-        drawBuddy(buddyFrame(mood, blink, sway, loud), tone)
+    val scale = 1f + (loud * 0.04f).coerceIn(0f, 0.06f)
+    Box(
+        modifier = modifier
+            .size(size * scale)
+            .clip(CircleShape)
+            .background(Color(0xFF0D0E12))
+            .padding((size * 0.14f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.drawable.ic_igris_visor),
+            contentDescription = null,
+            colorFilter = null,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
 }
 
