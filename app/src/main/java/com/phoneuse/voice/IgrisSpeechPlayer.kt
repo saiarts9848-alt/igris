@@ -411,7 +411,7 @@ class IgrisSpeechPlayer(
                 .replace("'", "&apos;")
             return "<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>" +
                 "<voice name='$NEURAL_VOICE'>" +
-                "<prosody rate='-5%' pitch='-2Hz'>$escaped</prosody>" +
+                "<prosody rate='-6%' pitch='-3Hz'>$escaped</prosody>" +
                 "</voice></speak>"
         }
 

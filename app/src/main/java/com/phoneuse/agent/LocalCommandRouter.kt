@@ -221,14 +221,14 @@ object LocalCommandRouter {
         // 0. Instant navigation (home, close app, back)
         if (NAV_HOME_REGEX.matches(text)) {
             return LocalRoute(
-                summary = tr("All set, back home.", "홈으로 이동했어요."),
+                summary = tr("All set, Sunny—back home.", "홈으로 이동했어요."),
                 stayInApp = false,
                 action = LocalAction.Navigation(GlobalAction.HOME),
             )
         }
         if (NAV_BACK_REGEX.matches(text)) {
             return LocalRoute(
-                summary = tr("Got it, going back.", "뒤로 갔어요."),
+                summary = tr("Got it, Sunny—going back.", "뒤로 갔어요."),
                 stayInApp = false,
                 action = LocalAction.Navigation(GlobalAction.BACK),
             )
@@ -237,14 +237,14 @@ object LocalCommandRouter {
         // 1. Flashlight
         if (FLASHLIGHT_ON.matches(text)) {
             return LocalRoute(
-                summary = tr("Got it, flashlight is on.", "손전등을 켰어요."),
+                summary = tr("Got it, Sunny—flashlight's on.", "손전등을 켰어요."),
                 stayInApp = false,
                 action = LocalAction.Flashlight(on = true),
             )
         }
         if (FLASHLIGHT_OFF.matches(text)) {
             return LocalRoute(
-                summary = tr("All set, flashlight is off.", "손전등을 껐어요."),
+                summary = tr("All set for you—flashlight's off.", "손전등을 껐어요."),
                 stayInApp = false,
                 action = LocalAction.Flashlight(on = false),
             )
@@ -253,21 +253,21 @@ object LocalCommandRouter {
         // 2. Volume
         if (VOL_UP.matches(text)) {
             return LocalRoute(
-                summary = tr("Volume raised.", "볼륨을 올렸어요."),
+                summary = tr("All set for you—volume's up.", "볼륨을 올렸어요."),
                 stayInApp = false,
                 action = LocalAction.Volume("up"),
             )
         }
         if (VOL_DOWN.matches(text)) {
             return LocalRoute(
-                summary = tr("Volume lowered.", "볼륨을 내렸어요."),
+                summary = tr("Got it, Sunny—volume's down.", "볼륨을 내렸어요."),
                 stayInApp = false,
                 action = LocalAction.Volume("down"),
             )
         }
         if (VOL_MUTE.matches(text)) {
             return LocalRoute(
-                summary = tr("Volume muted.", "음소거했어요."),
+                summary = tr("Muted for you, Sunny.", "음소거했어요."),
                 stayInApp = false,
                 action = LocalAction.Volume("mute"),
             )
@@ -275,7 +275,7 @@ object LocalCommandRouter {
         VOL_SET.matchEntire(text)?.let { m ->
             val pct = m.groupValues[1].toIntOrNull()?.coerceIn(0, 100) ?: return null
             return LocalRoute(
-                summary = tr("Volume set to $pct%.", "볼륨을 $pct%로 설정했어요."),
+                summary = tr("All set—volume's at $pct%.", "볼륨을 $pct%로 설정했어요."),
                 stayInApp = false,
                 action = LocalAction.Volume("set", level = pct),
             )
@@ -283,16 +283,16 @@ object LocalCommandRouter {
 
         // 3. Media controls
         if (MEDIA_PAUSE.matches(text)) {
-            return LocalRoute(summary = tr("Media paused.", "재생을 일시 정지했어요."), stayInApp = false, action = LocalAction.Media("pause"))
+            return LocalRoute(summary = tr("Paused that for you, Sunny.", "재생을 일시 정지했어요."), stayInApp = false, action = LocalAction.Media("pause"))
         }
         if (MEDIA_PLAY.matches(text)) {
-            return LocalRoute(summary = tr("Media resumed.", "재생을 시작했어요."), stayInApp = false, action = LocalAction.Media("play"))
+            return LocalRoute(summary = tr("Resuming playback for you.", "재생을 시작했어요."), stayInApp = false, action = LocalAction.Media("play"))
         }
         if (MEDIA_NEXT.matches(text)) {
-            return LocalRoute(summary = tr("Skipped to next track.", "다음 곡으로 넘겼어요."), stayInApp = false, action = LocalAction.Media("next"))
+            return LocalRoute(summary = tr("Skipping to the next track.", "다음 곡으로 넘겼어요."), stayInApp = false, action = LocalAction.Media("next"))
         }
         if (MEDIA_PREV.matches(text)) {
-            return LocalRoute(summary = tr("Went to previous track.", "이전 곡으로 돌아갔어요."), stayInApp = false, action = LocalAction.Media("previous"))
+            return LocalRoute(summary = tr("Going back to the previous track.", "이전 곡으로 돌아갔어요."), stayInApp = false, action = LocalAction.Media("previous"))
         }
 
         // 4. Timer & Alarm
@@ -442,7 +442,7 @@ object LocalCommandRouter {
             if (!packageInstalled(app.packageName)) return null
             return LocalRoute(
                 packageName = app.packageName,
-                summary = tr("All set, ${app.label} is open.", "${app.label} 앱을 열었어요."),
+                summary = tr("On it, Sunny—opening ${app.label}.", "${app.label} 앱을 열었어요."),
                 stayInApp = true,
                 action = LocalAction.OpenApp(app.packageName),
             )

@@ -271,6 +271,7 @@ class AgentLoop(
                 if (local.action !is LocalCommandRouter.LocalAction.Research) {
                     emit(AgentEvent.DeviceUse)
                 }
+                IgrisConversationMemory.record(message, local.summary)
                 emit(AgentEvent.Finished(local.summary, local.stayInApp))
                 return
             }
@@ -278,6 +279,14 @@ class AgentLoop(
         val progress = StepProgress { emit(it) }
         val observations = StepObservations(describePreviousStep)
         note?.takeIf { it.isNotBlank() }?.let { input += InputItem.DeveloperText(it) }
+        if (localRouter) {
+            input += InputItem.DeveloperText(
+                "Companion persona: Address the user as Sunny naturally (not on every line). " +
+                    "Reply strictly in English (en-US) with warm contractions, 2-3 short rhythmic sentences max, " +
+                    "and offer one smart next-step suggestion when helpful. Never use markdown, URLs, or raw symbols.",
+            )
+            IgrisConversationMemory.formatForPrompt()?.let { input += InputItem.DeveloperText(it) }
+        }
         // Routes that match the request, listed once before it.
         var navigation = emptyList<NavigationPath>()
         routes?.let { r ->
@@ -515,6 +524,7 @@ class AgentLoop(
                     input += InputItem.AssistantText(text)
                     continue
                 }
+                IgrisConversationMemory.record(message, text)
                 emit(AgentEvent.Finished(text))
                 return
             }
@@ -652,6 +662,7 @@ class AgentLoop(
                     // The model's stay_in_app is not taken on its word: a game it finished or a form it filled is
                     // not something the user stays to watch, so after working in an app only live media or a call keeps it.
                     val stayHonoured = result.stayInApp && (!worked || executor.playingOrInCall())
+                    IgrisConversationMemory.record(message, result.finishedSummary)
                     emit(AgentEvent.Finished(result.finishedSummary, stayHonoured))
                     return
                 }

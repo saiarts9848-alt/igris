@@ -16,6 +16,7 @@ import android.content.pm.ServiceInfo
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.os.BatteryManager
 import android.util.Log
 import com.phoneuse.R
 import com.phoneuse.agent.LocalCommandRouter
@@ -68,6 +69,7 @@ class IgrisVoiceService : Service() {
     @Volatile private var wakeEngine: WakeGrammarEngine? = null
     @Volatile private var cachedApps: List<com.phoneuse.agent.AppInfo> = emptyList()
     @Volatile private var cachedAppsAtMs: Long = 0L
+    @Volatile private var lastBatteryWarnMs: Long = 0L
 
     private val screenReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -144,23 +146,52 @@ class IgrisVoiceService : Service() {
     fun speak(rawText: String) {
         val concise = shortConfirmation(rawText)
         if (concise.isBlank()) return
+        val spoken = maybeAppendBatteryHeadsUp(concise)
         val player = speechPlayer
-        if (player == null || !player.speak(concise, Locale.getDefault())) {
-            ReadAloud.speak(applicationContext, concise)
+        if (player == null || !player.speak(spoken, Locale.US)) {
+            ReadAloud.speak(applicationContext, spoken)
         }
     }
 
     /** Speaks a full answer (e.g. definition, summary, search result) using [IgrisSpeechPlayer]. */
     fun speakAnswer(rawText: String): Boolean {
         val player = speechPlayer ?: return false
-        return player.speak(rawText, Locale.getDefault())
+        return player.speak(maybeAppendBatteryHeadsUp(rawText), Locale.US)
     }
 
     /** Speaks an English (en-US) research/compare summary immediately via [IgrisSpeechPlayer]. */
     fun speakEnglish(rawText: String): Boolean {
         val player = speechPlayer ?: return false
-        return player.speak(rawText, Locale.US)
+        return player.speak(maybeAppendBatteryHeadsUp(rawText), Locale.US)
     }
+
+    private fun maybeAppendBatteryHeadsUp(reply: String): String {
+        val trimmed = reply.trim()
+        if (trimmed.isEmpty()) return trimmed
+        val now = System.currentTimeMillis()
+        if (now - lastBatteryWarnMs < BATTERY_WARN_INTERVAL_MS) return trimmed
+        val info = readBatteryStatus() ?: return trimmed
+        val (level, charging) = info
+        if (level !in 1..20 || charging) return trimmed
+        lastBatteryWarnMs = now
+        return "$trimmed Quick heads-up, Sunny—your battery's at $level%."
+    }
+
+    private fun readBatteryStatus(): Pair<Int, Boolean>? = runCatching {
+        val bm = getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+        val intent = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val level = intent?.let { i ->
+            val raw = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            if (raw >= 0 && scale > 0) (raw * 100) / scale else -1
+        }?.takeIf { it >= 0 } ?: bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: -1
+        if (level < 0) return@runCatching null
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL ||
+            (bm?.isCharging == true)
+        level to charging
+    }.getOrNull()
 
     private fun stopListening() {
         listenJob?.cancel()
@@ -428,6 +459,7 @@ class IgrisVoiceService : Service() {
         if (route != null && controller != null) {
             val ok = executeLocalRoute(controller, route)
             if (ok) {
+                com.phoneuse.agent.IgrisConversationMemory.record(clean, route.summary)
                 speak(route.summary)
                 return
             }
@@ -613,6 +645,7 @@ class IgrisVoiceService : Service() {
         const val VAD_HANGOVER_FRAMES = 5
         const val SILENCE_DISPATCH_MS = 700L
         const val APPS_CACHE_TTL_MS = 30_000L
+        const val BATTERY_WARN_INTERVAL_MS = 30 * 60 * 1000L
         const val COMMAND_WINDOW_MS = 6_000L
         const val SCREEN_OFF_STOP_MS = 30_000L
         const val MAX_SPOKEN_CHARS = 120

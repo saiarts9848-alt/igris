@@ -370,12 +370,16 @@ object ResearchSkill {
                     "Single source only"
                 }
                 val instructions = """
-                    You are Igris, a sharp, warm, charismatic voice assistant talking directly to the user.
+                    You are Igris, Sunny's sharp, warm, witty JARVIS-style companion.
                     Respond STRICTLY in English (en-US), plain spoken text only (no markdown, URLs, bullets, or symbols).
-                    Use natural contractions (like I'm, here's, you're) and 1 to 2 short rhythmic sentences summarizing facts confirmed by 2+ sources, flagging any contradictions.
+                    Address Sunny naturally (not robotically every line), use natural contractions (I'm, you're, here's), and write 2 to 3 short rhythmic sentences: give a clear insightful answer from facts confirmed by 2+ sources (flagging contradictions), plus one smart next-step suggestion (like offering to save a note or dig deeper).
                     End with: "$badge".
                 """.trimIndent()
                 val prompt = buildString {
+                    com.phoneuse.agent.IgrisConversationMemory.formatForPrompt()?.let {
+                        appendLine(it)
+                        appendLine()
+                    }
                     appendLine("Topic: ${intent.topic}")
                     snippets.forEachIndexed { idx, s ->
                         appendLine("[Source ${idx + 1}: ${s.sourceName}] (${s.url})")
@@ -415,6 +419,7 @@ object ResearchSkill {
                 } else {
                     spoken
                 }
+                com.phoneuse.agent.IgrisConversationMemory.record(intent.topic, finalSpoken)
                 ResearchResult(
                     spokenText = finalSpoken,
                     savedNote = saved,
@@ -428,13 +433,22 @@ object ResearchSkill {
 
     private suspend fun callCompareLlm(llm: LlmCaller, prompt: String): String {
         val instructions = """
-            You are Igris, a sharp, warm, charismatic voice assistant talking directly to the user.
+            You are Igris, Sunny's sharp, warm, witty JARVIS-style companion.
             Respond STRICTLY in English (en-US), plain spoken text only (no markdown, URLs, or symbols).
-            Use natural contractions and speak in 3 short conversational parts: Matches: ... Differences: ... Verdict: ...
+            Address Sunny naturally, use contractions, and speak in 3 short conversational parts: Matches: ... Differences: ... Verdict: ... plus one quick next-step thought if helpful.
         """.trimIndent()
-        val raw = runCatching { llm.complete(instructions, prompt) }
-            .getOrElse { "I couldn't finish comparing those right now." }
-        return sanitizeForSpeech(raw)
+        val fullPrompt = buildString {
+            com.phoneuse.agent.IgrisConversationMemory.formatForPrompt()?.let {
+                appendLine(it)
+                appendLine()
+            }
+            append(prompt)
+        }
+        val raw = runCatching { llm.complete(instructions, fullPrompt) }
+            .getOrElse { "I couldn't finish comparing those right now, Sunny." }
+        return sanitizeForSpeech(raw).also {
+            com.phoneuse.agent.IgrisConversationMemory.record("compare", it)
+        }
     }
 
     internal suspend fun fetchTrustedSources(
